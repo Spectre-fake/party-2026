@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>[ADMIN] 송년회 진행자 콘솔</title>
+  <title>[ADMIN] 2026 송년회 진행자 콘솔</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -13,7 +13,7 @@
 
 <script>
   // =========================================================================
-  // 1. Firebase 연결 설정 및 관리자 PIN 설정
+  // 1. Firebase 연결 설정 및 기본 상수
   // =========================================================================
   const FIREBASE_CONFIG = {
     apiKey: "AIzaSyBWFtmu_S2g5vD4u5FlMkktDpOyRhAdKSU",
@@ -25,19 +25,34 @@
     appId: "1:1050627101421:web:832ec5b44eb95602cbb2e4"
   };
 
-  const ADMIN_PIN = "1234"; // 원하는 4자리 숫자로 변경 가능
+  const ADMIN_PIN = "1234";
 
   const DEFAULT_PRIZES = [
     { id: "prize_01", rank: 1, name: "갤럭시 버즈4 프로", defaultQty: 1 },
-    { id: "prize_02", rank: 2, name: "코닥 사진 인화기 (Mini 3 Retro)", defaultQty: 1 },
+    { id: "prize_02", rank: 2, name: "코닥 사진 인화기 Mini 3 Retro", defaultQty: 1 },
     { id: "prize_03", rank: 3, name: "JBL FLIP 7 블루투스 스피커", defaultQty: 1 },
     { id: "prize_04", rank: 4, name: "AULA F108 독거미 키보드", defaultQty: 1 },
     { id: "prize_05", rank: 5, name: "에르메스 2종 바디로션 세트", defaultQty: 2 },
     { id: "prize_06", rank: 6, name: "바나나맛 우유 도자기 식기세트", defaultQty: 3 },
-    { id: "prize_07", rank: 7, name: "스탠리 퀜처 텀블러 (887ml)", defaultQty: 3 },
+    { id: "prize_07", rank: 7, name: "스탠리 퀜처 텀블러 887ml", defaultQty: 3 },
     { id: "prize_08", rank: 8, name: "루치펠로 치약 & 마우스워시 6종", defaultQty: 3 },
     { id: "prize_09", rank: 9, name: "탬버린즈 핸드크림 & 립밤 세트", defaultQty: 3 },
     { id: "prize_10", rank: 10, name: "삼성 맥세이프 보조배터리", defaultQty: 3 }
+  ];
+
+  const DEFAULT_R1_IMAGES = {
+    testA: "",
+    testB: "",
+    mainA: "",
+    mainB: ""
+  };
+
+  const TEST_21_NAMES = [
+    "김민수", "이서연", "박지훈", "최유진", "정현우",
+    "강하은", "조도윤", "윤지아", "장준호", "임수빈",
+    "한예린", "오태양", "서채원", "신우진", "권나은",
+    "황시우", "안소율", "송민재", "전다인", "홍지호",
+    "유하린"
   ];
 
   firebase.initializeApp(FIREBASE_CONFIG);
@@ -48,6 +63,7 @@
     currentStep: "LOBBY",
     blindMode: false,
     drawLocked: false,
+    r2EmptyCleared: false,
     r2RevealedNums: {},
     revealIndex: 0,
     revealPhase: "WAIT"
@@ -56,13 +72,25 @@
   let betsData = {};
   let resultsData = {};
   let prizeConfigData = {};
+  let gameConfigData = { r1Images: { ...DEFAULT_R1_IMAGES } };
   let wakeLockActive = false;
+
+  // 리렌더링 시 UI 상태 보존용
+  let rosterPanelOpen = false;
+  let rosterDraft = "";
 
   function getActivePrizes() {
     return DEFAULT_PRIZES.map(p => ({
       ...p,
       qty: prizeConfigData[p.id] !== undefined ? Number(prizeConfigData[p.id]) : p.defaultQty
     }));
+  }
+
+  function getR1Images() {
+    return {
+      ...DEFAULT_R1_IMAGES,
+      ...(gameConfigData?.r1Images || {})
+    };
   }
 
   function shuffle(arr) {
@@ -72,6 +100,15 @@
       [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   // 태블릿 화면 꺼짐 방지 (Screen Wake Lock API)
@@ -93,12 +130,14 @@
     if (document.visibilityState === "visible" && unlocked) requestWakeLock();
   });
 
-  // 토스트 & 커스텀 모달 (alert/confirm/prompt 미사용)
+  // 토스트 & 커스텀 모달 (alert/confirm/prompt 전면 미사용)
   function showToast(msg, type = "info") {
     const box = document.getElementById("toastContainer");
     if (!box) return;
     const el = document.createElement("div");
-    const color = type === "error" ? "bg-rose-600 text-white" : "bg-slate-800 text-amber-300 border border-amber-500/40";
+    const color = type === "error"
+      ? "bg-rose-600 text-white"
+      : "bg-slate-800 text-amber-300 border border-amber-500/40";
     el.className = `px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg transition-opacity duration-300 ${color}`;
     el.textContent = msg;
     box.appendChild(el);
@@ -151,7 +190,7 @@
 </script>
 
 <!-- 메인 관리자 컨테이너 -->
-<main id="adminApp" class="max-w-3xl mx-auto p-4 pb-24"></main>
+<main id="adminApp" class="max-w-4xl mx-auto p-4 pb-24"></main>
 
 <!-- 토스트 알림 컨테이너 -->
 <div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
@@ -162,11 +201,68 @@
     <h3 id="modalTitle" class="text-base font-extrabold text-white"></h3>
     <div id="modalBody" class="text-xs text-slate-300 mt-2 leading-relaxed"></div>
     <div id="modalInputWrap" class="hidden mt-3">
-      <input id="modalInput" type="text" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
+      <input id="modalInput" type="text" onkeydown="if(event.key==='Enter') handleModalConfirm()"
+        class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
     </div>
     <div class="grid grid-cols-2 gap-2 mt-5">
       <button onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs">취소</button>
       <button onclick="handleModalConfirm()" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-xs">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 1R 밸런스 게임 이미지 경로/URL 설정 모달 -->
+<div id="imgConfigModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-3xl p-5 shadow-2xl max-h-[90dvh] overflow-y-auto">
+    <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+      <div>
+        <h3 class="text-base font-black text-white">🖼️ 1R 밸런스 게임 이미지 설정</h3>
+        <p class="text-[11px] text-slate-400 mt-0.5">상대경로(예: images/jjajang.jpg) 또는 외부 이미지 URL을 입력하세요.</p>
+      </div>
+      <button onclick="closeImgConfigModal()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-bold text-slate-300">✕</button>
+    </div>
+
+    <div class="mt-4 space-y-4">
+      <!-- 1R 연습 미리보기 및 입력 -->
+      <div class="p-3.5 rounded-2xl bg-slate-950 border border-indigo-500/30 space-y-2.5">
+        <div class="text-xs font-extrabold text-indigo-300">1R 연습 게임 (짜장면 vs 짬뽕)</div>
+        <div id="previewR1Test" class="relative grid grid-cols-2 gap-2"></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] text-slate-400">A (짜장면) 이미지 경로/URL</label>
+            <input id="imgTestA" type="text" oninput="updateImgModalPreview()" placeholder="https://... 또는 images/a.jpg"
+              class="w-full mt-1 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400">B (짬뽕) 이미지 경로/URL</label>
+            <input id="imgTestB" type="text" oninput="updateImgModalPreview()" placeholder="https://... 또는 images/b.jpg"
+              class="w-full mt-1 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 1R 본게임 미리보기 및 입력 -->
+      <div class="p-3.5 rounded-2xl bg-slate-950 border border-amber-500/30 space-y-2.5">
+        <div class="text-xs font-extrabold text-amber-300">1R 본게임 (점심시간 11:20 vs 12:40)</div>
+        <div id="previewR1Main" class="relative grid grid-cols-2 gap-2"></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] text-slate-400">A (11:20) 이미지 경로/URL</label>
+            <input id="imgMainA" type="text" oninput="updateImgModalPreview()" placeholder="https://... 또는 images/1120.jpg"
+              class="w-full mt-1 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400">B (12:40) 이미지 경로/URL</label>
+            <input id="imgMainB" type="text" oninput="updateImgModalPreview()" placeholder="https://... 또는 images/1240.jpg"
+              class="w-full mt-1 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-2 mt-5">
+      <button onclick="closeImgConfigModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs">닫기</button>
+      <button onclick="saveR1Images()" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs">DB에 이미지 저장</button>
     </div>
   </div>
 </div>
@@ -200,11 +296,12 @@
 </div>
 
 <script>
-  db.ref("state").on("value", snap => { stateData = snap.val() || stateData; render(); });
+  db.ref("state").on("value", snap => { stateData = { ...stateData, ...(snap.val() || {}) }; render(); });
   db.ref("players").on("value", snap => { playersData = snap.val() || {}; render(); });
   db.ref("bets").on("value", snap => { betsData = snap.val() || {}; render(); });
   db.ref("results").on("value", snap => { resultsData = snap.val() || {}; render(); });
   db.ref("prizeConfig").on("value", snap => { prizeConfigData = snap.val() || {}; render(); });
+  db.ref("gameConfig").on("value", snap => { gameConfigData = snap.val() || { r1Images: { ...DEFAULT_R1_IMAGES } }; render(); });
 
   // =========================================================================
   // 2. 입장 QR 모달 제어
@@ -214,7 +311,7 @@
     if (href.includes("ctrl_7492.html")) {
       return href.replace("ctrl_7492.html", "index.html");
     }
-    return "https://your-github-id.github.io/party-repo/index.html";
+    return "https://spectre-fake.github.io/party-2026/index.html";
   }
 
   function openQrModal() {
@@ -236,14 +333,11 @@
     }
 
     try {
-      // UTF-8(한글 등) 문자가 포함되어도 용량 초과가 나지 않도록 바이트 단위로 안전하게 변환
       const utf8Bytes = new TextEncoder().encode(targetUrl);
       let byteStr = "";
       for (let i = 0; i < utf8Bytes.length; i++) {
         byteStr += String.fromCharCode(utf8Bytes[i]);
       }
-
-      // typeNumber = 0 (버전 자동 선택, 긴 URL도 overflow 없이 생성)
       const qr = window.qrcode(0, "M");
       qr.addData(byteStr, "Byte");
       qr.make();
@@ -264,21 +358,142 @@
   }
 
   // =========================================================================
-  // 3. 명단 일괄 등록 / 결원 삭제 / 경품 수량 조절 / 초기화
+  // 3. 1R 밸런스 게임 이미지 설정 모달 제어
   // =========================================================================
+  function buildR1PreviewCards(urlA, urlB, labelA, labelB, emojiA, emojiB) {
+    const boxA = urlA
+      ? `<img src="${escapeHtml(urlA)}" alt="${escapeHtml(labelA)}" class="w-full h-24 object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+         <div class="hidden w-full h-24 items-center justify-center bg-slate-800 text-2xl">${emojiA}</div>`
+      : `<div class="w-full h-24 flex items-center justify-center bg-slate-800 text-3xl">${emojiA}</div>`;
+
+    const boxB = urlB
+      ? `<img src="${escapeHtml(urlB)}" alt="${escapeHtml(labelB)}" class="w-full h-24 object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+         <div class="hidden w-full h-24 items-center justify-center bg-slate-800 text-2xl">${emojiB}</div>`
+      : `<div class="w-full h-24 flex items-center justify-center bg-slate-800 text-3xl">${emojiB}</div>`;
+
+    return `
+      <div class="rounded-xl overflow-hidden border border-slate-700 bg-slate-900">
+        ${boxA}
+        <div class="p-2 text-center text-xs font-extrabold text-white">${labelA}</div>
+      </div>
+      <div class="rounded-xl overflow-hidden border border-slate-700 bg-slate-900">
+        ${boxB}
+        <div class="p-2 text-center text-xs font-extrabold text-white">${labelB}</div>
+      </div>
+      <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-amber-500 text-slate-950 font-black text-xs flex items-center justify-center border-2 border-slate-950 shadow-lg pointer-events-none">
+        VS
+      </div>
+    `;
+  }
+
+  function openImgConfigModal() {
+    const imgs = getR1Images();
+    document.getElementById("imgTestA").value = imgs.testA || "";
+    document.getElementById("imgTestB").value = imgs.testB || "";
+    document.getElementById("imgMainA").value = imgs.mainA || "";
+    document.getElementById("imgMainB").value = imgs.mainB || "";
+    updateImgModalPreview();
+    document.getElementById("imgConfigModal").classList.remove("hidden");
+  }
+
+  function updateImgModalPreview() {
+    const tA = document.getElementById("imgTestA").value.trim();
+    const tB = document.getElementById("imgTestB").value.trim();
+    const mA = document.getElementById("imgMainA").value.trim();
+    const mB = document.getElementById("imgMainB").value.trim();
+    document.getElementById("previewR1Test").innerHTML = buildR1PreviewCards(tA, tB, "짜장면", "짬뽕", "🍜", "🌶️");
+    document.getElementById("previewR1Main").innerHTML = buildR1PreviewCards(mA, mB, "11:20 첫 타임", "12:40 마지막 타임", "🕚", "🕧");
+  }
+
+  function saveR1Images() {
+    const payload = {
+      testA: document.getElementById("imgTestA").value.trim(),
+      testB: document.getElementById("imgTestB").value.trim(),
+      mainA: document.getElementById("imgMainA").value.trim(),
+      mainB: document.getElementById("imgMainB").value.trim()
+    };
+    db.ref("gameConfig/r1Images").set(payload).then(() => {
+      showToast("1R 밸런스 게임 이미지가 저장되었습니다.");
+      closeImgConfigModal();
+    });
+  }
+
+  function closeImgConfigModal() {
+    document.getElementById("imgConfigModal").classList.add("hidden");
+  }
+
+  // =========================================================================
+  // 4. 명단 일괄 등록 / 테스트 21명 채우기 / 결원 삭제 / 경품 수량 조절 / 초기화
+  // =========================================================================
+  function createInitialPlayer(id, name) {
+    return {
+      id,
+      name,
+      claimed: false,
+      bonusBalls: 2,
+      r1Test: null,
+      r1Main: null,
+      r2Test: null,
+      r2Main: null,
+      r3Test: { stage: 0, acc: 0, status: "PLAYING", lastPicked: null, awaitingDecision: false },
+      r3Main: { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0, lastPicked: null, awaitingDecision: false }
+    };
+  }
+
   function handleTxtUpload(e) {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = ev => {
-      document.getElementById("rosterTextarea").value = ev.target.result;
+      rosterDraft = ev.target.result || "";
+      const ta = document.getElementById("rosterTextarea");
+      if (ta) ta.value = rosterDraft;
       showToast(".txt 파일 내용을 불러왔습니다.");
     };
     reader.readAsText(file, "UTF-8");
   }
 
+  function commitRosterNames(names) {
+    const newPlayers = {};
+    const used = {};
+    names.forEach((n, idx) => {
+      let label = n;
+      if (used[n]) {
+        used[n] += 1;
+        label = `${n}(${used[n]})`;
+      } else {
+        used[n] = 1;
+      }
+      const id = `p${String(idx + 1).padStart(2, "0")}`;
+      newPlayers[id] = createInitialPlayer(id, label);
+    });
+
+    const defaultPrizeMap = {};
+    DEFAULT_PRIZES.forEach(p => { defaultPrizeMap[p.id] = p.defaultQty; });
+
+    db.ref().update({
+      state: {
+        currentStep: "LOBBY",
+        blindMode: false,
+        drawLocked: false,
+        r2EmptyCleared: false,
+        r2RevealedNums: {},
+        revealIndex: 0,
+        revealPhase: "WAIT"
+      },
+      players: newPlayers,
+      prizeConfig: defaultPrizeMap,
+      bets: {},
+      results: {},
+      r3Boxes: {}
+    });
+    rosterDraft = "";
+    showToast(`${names.length}명 명단이 등록되었습니다.`);
+  }
+
   function applyRosterFromText() {
-    const raw = document.getElementById("rosterTextarea").value;
+    const ta = document.getElementById("rosterTextarea");
+    const raw = ta ? ta.value : rosterDraft;
     const names = raw.split(/[\r\n,]+/).map(s => s.trim()).filter(Boolean);
     if (names.length < 4) {
       showToast("최소 4명 이상의 이름을 입력해 주세요.", "error");
@@ -287,40 +502,16 @@
 
     openModal({
       title: "명단 일괄 반영 확인",
-      bodyHtml: `총 <b class="text-amber-400">${names.length}명</b>의 명단으로 등록하고 게임 데이터를 초기화할까요?`,
-      onConfirm: () => {
-        const newPlayers = {};
-        const used = {};
-        names.forEach((n, idx) => {
-          let label = n;
-          if (used[n]) {
-            used[n] += 1;
-            label = `${n}(${used[n]})`;
-          } else {
-            used[n] = 1;
-          }
-          const id = `p${String(idx + 1).padStart(2, "0")}`;
-          newPlayers[id] = {
-            id, name: label, claimed: false, bonusBalls: 2,
-            r1Test: null, r1Main: null, r2Test: null, r2Main: null,
-            r3Test: { stage: 0, acc: 0, status: "PLAYING" },
-            r3Main: { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 }
-          };
-        });
+      bodyHtml: `총 <b class="text-amber-400">${names.length}명</b>의 명단으로 등록하고 게임 기록을 초기화할까요?`,
+      onConfirm: () => commitRosterNames(names)
+    });
+  }
 
-        const defaultPrizeMap = {};
-        DEFAULT_PRIZES.forEach(p => { defaultPrizeMap[p.id] = p.defaultQty; });
-
-        db.ref().set({
-          state: { currentStep: "LOBBY", blindMode: false, drawLocked: false, r2RevealedNums: {}, revealIndex: 0, revealPhase: "WAIT" },
-          players: newPlayers,
-          prizeConfig: defaultPrizeMap,
-          bets: {},
-          results: {},
-          r3Boxes: {}
-        });
-        showToast(`${names.length}명 명단이 등록되었습니다.`);
-      }
+  function fillTest21Players() {
+    openModal({
+      title: "테스트 21명 자동 채우기",
+      bodyHtml: `리허설용 가상 명단 <b class="text-amber-400">21명</b>을 자동 생성해 DB에 반영할까요?<br/><span class="text-slate-400">(기존 게임 기록과 배팅 데이터는 초기화됩니다)</span>`,
+      onConfirm: () => commitRosterNames(TEST_21_NAMES)
     });
   }
 
@@ -334,12 +525,7 @@
         const name = (val || "").trim();
         if (!name) return;
         const id = `p_${Date.now().toString().slice(-5)}`;
-        db.ref(`players/${id}`).set({
-          id, name, claimed: false, bonusBalls: 2,
-          r1Test: null, r1Main: null, r2Test: null, r2Main: null,
-          r3Test: { stage: 0, acc: 0, status: "PLAYING" },
-          r3Main: { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 }
-        });
+        db.ref(`players/${id}`).set(createInitialPlayer(id, name));
         showToast(`${name}님이 추가되었습니다.`);
       }
     });
@@ -350,7 +536,7 @@
     if (!p) return;
     openModal({
       title: "불참자 명단 삭제",
-      bodyHtml: `<b class="text-rose-400">"${p.name}"</b> 님을 명단에서 삭제할까요?<br/>삭제 후 아래 경품 수량도 참석 인원수와 맞춰주세요.`,
+      bodyHtml: `<b class="text-rose-400">"${escapeHtml(p.name)}"</b> 님을 명단에서 삭제할까요?<br/>삭제 후 경품 수량도 참석 인원수와 맞춰주세요.`,
       onConfirm: () => {
         db.ref(`players/${pid}`).remove();
         db.ref(`bets/${pid}`).remove();
@@ -376,7 +562,7 @@
   function fullResetDB() {
     openModal({
       title: "진행 기록 전체 초기화",
-      bodyHtml: `등록된 참가자 이름 명단은 유지되며, 접속 상태·점수·배팅·추첨 결과만 초기화됩니다.<br/>진행하려면 아래에 <b class="text-rose-400">초기화</b> 를 입력하세요.`,
+      bodyHtml: `등록된 참가자 이름 명단(및 1R 이미지·경품 수량)은 유지되며, 접속 상태·점수·배팅·추첨 결과만 초기화됩니다.<br/>진행하려면 아래에 <b class="text-rose-400">초기화</b> 를 입력하세요.`,
       showInput: true,
       inputPlaceholder: "초기화",
       onConfirm: (val) => {
@@ -386,15 +572,18 @@
         }
         const resetPlayers = {};
         Object.values(playersData).forEach(p => {
-          resetPlayers[p.id] = {
-            id: p.id, name: p.name, claimed: false, bonusBalls: 2,
-            r1Test: null, r1Main: null, r2Test: null, r2Main: null,
-            r3Test: { stage: 0, acc: 0, status: "PLAYING" },
-            r3Main: { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 }
-          };
+          resetPlayers[p.id] = createInitialPlayer(p.id, p.name);
         });
         db.ref().update({
-          state: { currentStep: "LOBBY", blindMode: false, drawLocked: false, r2RevealedNums: {}, revealIndex: 0, revealPhase: "WAIT" },
+          state: {
+            currentStep: "LOBBY",
+            blindMode: false,
+            drawLocked: false,
+            r2EmptyCleared: false,
+            r2RevealedNums: {},
+            revealIndex: 0,
+            revealPhase: "WAIT"
+          },
           players: resetPlayers,
           bets: {},
           results: {},
@@ -406,7 +595,7 @@
   }
 
   // =========================================================================
-  // 4. 라운드 수동 진행 및 멱등 정산 로직
+  // 5. 라운드 수동 진행 및 멱등 정산 로직
   // =========================================================================
   function setStep(step) {
     if (step === "3R_TEST" || step === "3R_MAIN") {
@@ -421,7 +610,12 @@
       db.ref("r3Boxes").set(boxesMap);
     }
     if (step === "2R_REVEAL") {
-      db.ref("state/r2RevealedNums").set({});
+      db.ref("state").update({
+        r2EmptyCleared: false,
+        r2RevealedNums: {},
+        currentStep: step
+      });
+      return;
     }
     db.ref("state/currentStep").set(step);
   }
@@ -436,7 +630,7 @@
     const updates = {};
     list.forEach(p => {
       let r1Earned = 1;
-      let r1Obj = p.r1Main;
+      let r1Obj = p.r1Main ? { ...p.r1Main } : null;
       if (!r1Obj || !r1Obj.choice) {
         r1Obj = { choice: "NONE", confident: false, earned: 1 };
       } else {
@@ -451,6 +645,7 @@
     });
     updates["state/currentStep"] = "1R_RESULT";
     db.ref().update(updates);
+    showToast("1R 정산이 완료되었습니다.");
   }
 
   function close2RMainAndScore() {
@@ -464,33 +659,74 @@
       }
     });
 
-    const uniqueNums = Object.keys(numMap).map(Number).filter(n => numMap[n].length === 1).sort((a, b) => b - a);
+    const uniqueNums = Object.keys(numMap)
+      .map(Number)
+      .filter(n => numMap[n].length === 1)
+      .sort((a, b) => b - a);
+
+    const maxUniqueNum = uniqueNums.length > 0 ? uniqueNums[0] : null;
     const minUniqueNum = uniqueNums.length > 0 ? uniqueNums[uniqueNums.length - 1] : null;
     const rankRewards = [5, 4, 3];
 
     const updates = {};
     list.forEach(p => {
       const n = p.r2Main?.num;
-      let r2Obj = { num: n || 0, earned: 1, status: "NONE", rankLabel: "미제출 참가상" };
+      let r2Obj = {
+        num: n || 0,
+        earned: 1,
+        status: "NONE",
+        rankLabel: "미제출 참가상",
+        isMaxSurvivor: false,
+        isMinSurvivor: false
+      };
+
       if (n && numMap[n].length >= 2) {
-        r2Obj = { num: n, earned: 1, status: "DUP", rankLabel: `중복 아웃 (${numMap[n].length}명)` };
+        r2Obj = {
+          num: n,
+          earned: 1,
+          status: "DUP",
+          rankLabel: `중복 아웃 (${numMap[n].length}명)`,
+          isMaxSurvivor: false,
+          isMinSurvivor: false
+        };
       } else if (n && numMap[n].length === 1) {
         const idx = uniqueNums.indexOf(n);
         const rankReward = idx < 3 ? rankRewards[idx] : 2;
-        const isMin = n === minUniqueNum;
+        const isMax = n === maxUniqueNum;
+        const isMin = uniqueNums.length >= 2 && n === minUniqueNum;
         const finalEarned = Math.max(rankReward, isMin ? 4 : 0);
-        const label = `${idx + 1}위${isMin ? ' · 최소생존상' : ''}`;
-        r2Obj = { num: n, earned: finalEarned, status: "SURVIVED", rankLabel: label };
+        const label = isMax
+          ? "1위 (최댓값 생존)"
+          : isMin
+            ? `${idx + 1}위 · 최솟값 보너스`
+            : `${idx + 1}위`;
+
+        r2Obj = {
+          num: n,
+          earned: finalEarned,
+          status: "SURVIVED",
+          rankLabel: label,
+          isMaxSurvivor: isMax,
+          isMinSurvivor: isMin
+        };
       }
+
       const r1E = p.r1Main?.earned || 0;
       const r3E = p.r3Main?.earned || 0;
       updates[`players/${p.id}/r2Main`] = r2Obj;
       updates[`players/${p.id}/bonusBalls`] = 2 + r1E + r2Obj.earned + r3E;
     });
 
+    updates["state/r2EmptyCleared"] = false;
     updates["state/r2RevealedNums"] = {};
     updates["state/currentStep"] = "2R_REVEAL";
     db.ref().update(updates);
+    showToast("2R 숫자판 공개 화면으로 이동했습니다.");
+  }
+
+  function clear2REmptyNumbers() {
+    db.ref("state/r2EmptyCleared").set(true);
+    showToast("0명(빈 숫자)을 한 번에 제거했습니다.");
   }
 
   function reveal2RNumber(num) {
@@ -501,18 +737,25 @@
     const maxNum = Math.max(21, Object.keys(playersData).length);
     const all = {};
     for (let i = 1; i <= maxNum; i++) all[i] = true;
-    db.ref("state/r2RevealedNums").set(all);
+    db.ref("state").update({
+      r2EmptyCleared: true,
+      r2RevealedNums: all
+    });
+    showToast("모든 숫자를 공개했습니다.");
   }
 
   function close3RMainAndScore() {
     const list = Object.values(playersData);
     const updates = {};
     list.forEach(p => {
-      const cur = p.r3Main || { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 };
+      const cur = p.r3Main
+        ? { ...p.r3Main }
+        : { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0, lastPicked: null, awaitingDecision: false };
       let r3Earned = cur.earned || 0;
       if (cur.status === "PLAYING") {
         r3Earned = cur.acc || 0;
         cur.status = "STOPPED";
+        cur.awaitingDecision = false;
         cur.earned = r3Earned;
       }
       const r1E = p.r1Main?.earned || 0;
@@ -522,10 +765,11 @@
     });
     updates["state/currentStep"] = "3R_RESULT";
     db.ref().update(updates);
+    showToast("3R 정산이 완료되었습니다.");
   }
 
   // =========================================================================
-  // 5. SSOT 일괄 선추첨 (1등 -> 10등, 남은 인원 0명 즉시 종료 안전장치 포함)
+  // 6. SSOT 일괄 선추첨 (1등 -> 10등, 남은 인원 0명 즉시 종료 안전장치 포함)
   // =========================================================================
   function executeSSOTDraw() {
     if (stateData.drawLocked) {
@@ -535,7 +779,7 @@
 
     openModal({
       title: "배팅 마감 및 최종 선추첨",
-      bodyHtml: `현재 배팅 상태로 <b>1등부터 10등까지</b> 당첨자를 일괄 추첨합니다.<br/><span class="text-rose-400 font-bold">실행 후에는 되돌릴 수 없습니다.</span>`,
+      bodyHtml: `현재 배팅 상태로 <b>1등부터 10등까지</b> 당첨자를 가중치 일괄 추첨합니다.<br/><span class="text-rose-400 font-bold">실행 후에는 되돌릴 수 없습니다.</span>`,
       onConfirm: () => {
         let remaining = Object.values(playersData);
         const activePrizes = getActivePrizes();
@@ -544,7 +788,7 @@
         activePrizes.forEach(pr => {
           finalResults[pr.id] = [];
           for (let q = 0; q < pr.qty; q++) {
-            if (remaining.length === 0) break; // 남은 인원 0명 시 즉시 종료
+            if (remaining.length === 0) break;
             const weights = remaining.map(pl => 1 + (betsData[pl.id]?.[pr.id] || 0));
             const totalWeight = weights.reduce((a, b) => a + b, 0);
             let rnd = Math.random() * totalWeight;
@@ -601,17 +845,55 @@
           "state/revealIndex": 0,
           "state/revealPhase": "WAIT"
         });
-        showToast("1등~10등 최종 추첨이 완료되었습니다!");
+        showToast("1등~10등 최종 선추첨이 완료되었습니다!");
       }
     });
   }
 
   function setRevealControl(index, phase) {
-    db.ref("state").update({ revealIndex: index, revealPhase: phase });
+    const safeIdx = Math.max(0, Math.min(8, index));
+    const safePhase = safeIdx === 8 ? "OPEN" : phase;
+    db.ref("state").update({ revealIndex: safeIdx, revealPhase: safePhase });
+  }
+
+  // 이미 공개된 당첨자 맵 계산 (스포일러 차단용)
+  function getRevealedWinnersMap(activePrizes) {
+    const map = {};
+    if (stateData.currentStep !== "REVEAL") return map;
+
+    const revealOrder = [...activePrizes].reverse(); // idx 0=10등 .. 6=4등, 7=TOP3, 8=전체명단
+    const idx = stateData.revealIndex || 0;
+    const phase = stateData.revealPhase || "WAIT";
+
+    // 10등(0) ~ 4등(6) 공개 여부 확인
+    const maxSingleIdx = Math.min(6, idx);
+    for (let i = 0; i <= maxSingleIdx; i++) {
+      if (i === idx && phase !== "OPEN") continue;
+      const pr = revealOrder[i];
+      if (!pr) continue;
+      const wList = resultsData[pr.id] || [];
+      wList.forEach(w => {
+        map[w.playerId] = { rank: pr.rank, name: pr.name, totalBalls: w.totalBalls };
+      });
+    }
+
+    // TOP 3 (1~3등) 공개 여부 확인: idx === 7 && phase === "OPEN", 또는 idx === 8
+    if ((idx === 7 && phase === "OPEN") || idx >= 8) {
+      ["prize_01", "prize_02", "prize_03"].forEach(pid => {
+        const pr = activePrizes.find(p => p.id === pid);
+        const wList = resultsData[pid] || [];
+        if (!pr) return;
+        wList.forEach(w => {
+          map[w.playerId] = { rank: pr.rank, name: pr.name, totalBalls: w.totalBalls };
+        });
+      });
+    }
+
+    return map;
   }
 
   // =========================================================================
-  // 6. 가상 봇 리허설 시뮬레이터
+  // 7. 가상 봇 리허설 시뮬레이터
   // =========================================================================
   function simulateBots() {
     const step = stateData.currentStep;
@@ -629,7 +911,13 @@
       list.forEach(p => { if (!p.r1Test) updates[`players/${p.id}/r1Test`] = Math.random() < 0.52 ? "A" : "B"; });
     } else if (step === "1R_MAIN") {
       list.forEach(p => {
-        if (!p.r1Main) updates[`players/${p.id}/r1Main`] = { choice: Math.random() < 0.52 ? "A" : "B", confident: Math.random() < 0.25, earned: 0 };
+        if (!p.r1Main?.choice) {
+          updates[`players/${p.id}/r1Main`] = {
+            choice: Math.random() < 0.52 ? "A" : "B",
+            confident: Math.random() < 0.28,
+            earned: 0
+          };
+        }
       });
     } else if (step === "2R_TEST") {
       const maxNum = Math.max(21, list.length);
@@ -637,20 +925,73 @@
     } else if (step === "2R_MAIN") {
       const maxNum = Math.max(21, list.length);
       list.forEach(p => {
-        if (!p.r2Main) updates[`players/${p.id}/r2Main`] = { num: Math.floor(Math.random() * maxNum) + 1, earned: 0, status: "SUBMITTED", rankLabel: "" };
+        if (!p.r2Main?.num) {
+          updates[`players/${p.id}/r2Main`] = {
+            num: Math.floor(Math.random() * maxNum) + 1,
+            earned: 0,
+            status: "SUBMITTED",
+            rankLabel: ""
+          };
+        }
       });
     } else if (step === "3R_TEST" || step === "3R_MAIN") {
-      const path = step === "3R_TEST" ? "r3Test" : "r3Main";
+      const isTest = step === "3R_TEST";
+      const path = isTest ? "r3Test" : "r3Main";
       list.forEach(p => {
         if (p[path]?.status === "PLAYING") {
-          const bombed = Math.random() < 0.35;
-          const dbl = !bombed && Math.random() < 0.25;
-          const acc = bombed ? 0 : (dbl ? 8 : Math.floor(Math.random() * 4) + 2);
-          updates[`players/${p.id}/${path}`] = {
-            stage: 3, acc, doubleChance: dbl,
-            status: bombed ? "BOMBED" : "STOPPED",
-            earned: step === "3R_TEST" ? 0 : (bombed ? (dbl ? 0 : 1) : acc)
-          };
+          const s1 = Math.random() < 0.6 ? 1 : 2;
+          if (isTest) {
+            const tryS2 = Math.random() < 0.7;
+            if (!tryS2) {
+              updates[`players/${p.id}/${path}`] = { stage: 1, acc: s1, status: "STOPPED", lastPicked: 0, awaitingDecision: false };
+            } else {
+              const bombed = Math.random() < 0.2;
+              const s2 = Math.random() < 0.5 ? 1 : 2;
+              updates[`players/${p.id}/${path}`] = {
+                stage: 2,
+                acc: bombed ? 0 : s1 + s2,
+                status: bombed ? "BOMBED" : "STOPPED",
+                lastPicked: 0,
+                awaitingDecision: false
+              };
+            }
+          } else {
+            const stopAt1 = Math.random() < 0.2;
+            if (stopAt1) {
+              updates[`players/${p.id}/${path}`] = {
+                stage: 1, acc: s1, doubleChance: false, status: "STOPPED", earned: s1, lastPicked: 0, awaitingDecision: false
+              };
+              return;
+            }
+            const bombed2 = Math.random() < 0.2;
+            if (bombed2) {
+              updates[`players/${p.id}/${path}`] = {
+                stage: 2, acc: 0, doubleChance: false, status: "BOMBED", earned: 1, lastPicked: 0, awaitingDecision: false
+              };
+              return;
+            }
+            const s2 = s1 + (Math.random() < 0.5 ? 1 : 2);
+            const tryS3 = Math.random() < 0.45;
+            if (!tryS3) {
+              updates[`players/${p.id}/${path}`] = {
+                stage: 2, acc: s2, doubleChance: false, status: "STOPPED", earned: s2, lastPicked: 0, awaitingDecision: false
+              };
+              return;
+            }
+            const dbl = Math.random() < 0.4;
+            const bombed3 = Math.random() < 0.6;
+            if (bombed3) {
+              updates[`players/${p.id}/${path}`] = {
+                stage: 3, acc: 0, doubleChance: dbl, status: "BOMBED", earned: dbl ? 0 : 1, lastPicked: 0, awaitingDecision: false
+              };
+            } else {
+              const rawAcc = s2 + (Math.random() < 0.5 ? 2 : 3);
+              const finalAcc = dbl ? rawAcc * 2 : rawAcc;
+              updates[`players/${p.id}/${path}`] = {
+                stage: 3, acc: finalAcc, doubleChance: dbl, status: "STOPPED", earned: finalAcc, lastPicked: 0, awaitingDecision: false
+              };
+            }
+          }
         }
       });
     } else if (step === "BETTING") {
@@ -665,13 +1006,140 @@
         }
         updates[`bets/${p.id}`] = b;
       });
+    } else {
+      showToast("현재 단계에서는 봇 시뮬레이션 대상이 없습니다.", "error");
+      return;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      showToast("이미 모든 참가자가 완료 상태입니다.");
+      return;
     }
     db.ref().update(updates);
     showToast("미완료 인원 시뮬레이션이 반영되었습니다.");
   }
 
   // =========================================================================
-  // 7. 관리자 화면 렌더링
+  // 8. 공통 UI 헬퍼 (활성 버튼 하이라이트, 전체 공 순위표 등)
+  // =========================================================================
+  function stepBtn(targetStep, label, baseClass, onClickFn) {
+    const active = stateData.currentStep === targetStep;
+    const fnCall = onClickFn || `setStep('${targetStep}')`;
+    const activeClass = active
+      ? "ring-2 ring-white border-2 border-white shadow-[0_0_16px_rgba(255,255,255,0.45)] scale-[1.01] font-black"
+      : "border border-transparent opacity-85 hover:opacity-100";
+    return `
+      <button onclick="${fnCall}" class="px-3 py-2.5 rounded-xl text-xs font-bold transition text-left flex items-center justify-between gap-1 ${baseClass} ${activeClass}">
+        <span class="truncate">${active ? "▶ " : ""}${label}</span>
+        ${active ? '<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white text-slate-950 font-black">NOW</span>' : ""}
+      </button>
+    `;
+  }
+
+  function renderBallLeaderboard(list, title) {
+    const sorted = [...list].sort((a, b) => {
+      const diff = (b.bonusBalls ?? 2) - (a.bonusBalls ?? 2);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name, "ko");
+    });
+
+    let lastScore = null;
+    let lastRank = 0;
+
+    return `
+      <div class="mt-4 bg-slate-900 border border-emerald-500/40 rounded-2xl p-4">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-sm font-black text-emerald-300">📊 ${title} — 전체 보유 공 순위표 (1~${sorted.length}위)</h3>
+          <span class="text-[11px] text-slate-400">참가자 화면에도 동일하게 표시됩니다</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          ${sorted.map((p, idx) => {
+            const balls = p.bonusBalls ?? 2;
+            const rank = balls === lastScore ? lastRank : idx + 1;
+            lastScore = balls;
+            lastRank = rank;
+            const isTop3 = rank <= 3;
+            const r1 = p.r1Main?.earned;
+            const r2 = p.r2Main?.earned;
+            const r3 = p.r3Main?.earned;
+            const breakdown = [
+              "기본2",
+              r1 !== undefined ? `1R+${r1}` : null,
+              r2 !== undefined ? `2R+${r2}` : null,
+              r3 !== undefined ? `3R+${r3}` : null
+            ].filter(Boolean).join(" · ");
+
+            return `
+              <div class="flex items-center justify-between px-3 py-2.5 rounded-xl border ${
+                rank === 1
+                  ? "bg-amber-500/15 border-amber-400/70"
+                  : isTop3
+                    ? "bg-slate-950 border-emerald-500/40"
+                    : "bg-slate-950 border-slate-800"
+              }">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-7 text-center font-black ${
+                    rank === 1 ? "text-amber-300 text-sm" : isTop3 ? "text-emerald-300" : "text-slate-400"
+                  }">${rank}위</span>
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-white">${escapeHtml(p.name)}</div>
+                    <div class="text-[10px] text-slate-400">${breakdown}</div>
+                  </div>
+                </div>
+                <span class="shrink-0 font-black text-sm ${rank === 1 ? "text-amber-300" : "text-cyan-300"}">${balls}공</span>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdmin2RSummaryHighlights(list) {
+    const survivors = list
+      .filter(p => p.r2Main?.status === "SURVIVED")
+      .sort((a, b) => b.r2Main.num - a.r2Main.num);
+
+    return `
+      <div class="mt-4 bg-slate-900 border border-amber-500/40 rounded-2xl p-4">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-sm font-black text-amber-300">🏆 2R 단독 생존자 정산 (최댓값 1위 · 최솟값 보너스 2명 강조)</h3>
+          <span class="text-xs text-slate-400">단독 생존 ${survivors.length}명</span>
+        </div>
+        ${survivors.length === 0 ? `<p class="text-xs text-slate-400">단독 생존자가 없습니다.</p>` : `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            ${survivors.map(s => {
+              const isMax = !!s.r2Main.isMaxSurvivor;
+              const isMin = !!s.r2Main.isMinSurvivor;
+              const cardCls = isMax
+                ? "bg-amber-500/20 border-2 border-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.25)]"
+                : isMin
+                  ? "bg-cyan-500/20 border-2 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.25)]"
+                  : "bg-slate-950 border border-slate-800";
+              const badgeHtml = isMax
+                ? `<span class="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">👑 최댓값 1위</span>`
+                : isMin
+                  ? `<span class="px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-black">⚡ 최솟값 생존</span>`
+                  : `<span class="text-[11px] text-slate-400">${escapeHtml(s.r2Main.rankLabel)}</span>`;
+              return `
+                <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl ${cardCls}">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-black ${isMax ? "text-amber-300" : isMin ? "text-cyan-300" : "text-emerald-300"}">[${s.r2Main.num}번]</span>
+                    <span class="font-extrabold text-white text-sm">${escapeHtml(s.name)}</span>
+                    ${badgeHtml}
+                  </div>
+                  <span class="shrink-0 font-black text-amber-300">+${s.r2Main.earned}공</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 9. 메인 관리자 화면 렌더링
   // =========================================================================
   function render() {
     const app = document.getElementById("adminApp");
@@ -690,10 +1158,17 @@
       return;
     }
 
+    // 입력 포커스 보존 (실시간 업데이트 중 타이핑 끊김 방지)
+    const activeEl = document.activeElement;
+    const focusedId = activeEl ? activeEl.id : null;
+    const selStart = activeEl && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
+    const selEnd = activeEl && typeof activeEl.selectionEnd === "number" ? activeEl.selectionEnd : null;
+
     const list = Object.values(playersData);
     const activePrizes = getActivePrizes();
     const totalPrizeQty = activePrizes.reduce((s, p) => s + p.qty, 0);
     const step = stateData.currentStep;
+    const revealedWinnersMap = getRevealedWinnersMap(activePrizes);
 
     let doneCount = 0;
     list.forEach(p => {
@@ -708,75 +1183,78 @@
         const used = Object.values(betsData[p.id] || {}).reduce((a, b) => a + b, 0);
         if (used >= (p.bonusBalls ?? 2)) doneCount++;
       }
+      if (step === "REVEAL" && revealedWinnersMap[p.id]) doneCount++;
     });
 
+    const isDetailsOpen = list.length === 0 || rosterPanelOpen;
+
     app.innerHTML = `
-      <!-- 상단 헤더 & 태블릿 QR / Wake Lock 상태 -->
+      <!-- 상단 헤더 & 태블릿 QR / Wake Lock / 이미지 설정 -->
       <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-3">
         <div>
           <div class="flex items-center gap-2">
             <span class="text-xs font-extrabold text-amber-400">ADMIN CONSOLE · ${list.length}명</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full ${wakeLockActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">
-              ${wakeLockActive ? '☀️ 화면 유지 활성' : '💤 화면 유지 대기'}
+            <span class="text-[10px] px-2 py-0.5 rounded-full ${wakeLockActive ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}">
+              ${wakeLockActive ? "☀️ 화면 유지 활성" : "💤 화면 유지 대기"}
             </span>
           </div>
-          <h1 class="text-xl font-black mt-0.5">단계: <span class="text-cyan-300">${step}</span></h1>
+          <h1 class="text-xl font-black mt-0.5">현재 단계: <span class="text-cyan-300">${step}</span></h1>
         </div>
         <div class="flex flex-wrap gap-1.5">
-          <button onclick="openQrModal()" class="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black shadow">📱 입장 QR 크게 보기</button>
-          <button onclick="simulateBots()" class="px-3 py-2 rounded-xl bg-indigo-600 text-xs font-bold">🤖 봇 시뮬레이션</button>
+          <button onclick="openQrModal()" class="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black shadow">📱 입장 QR</button>
+          <button onclick="openImgConfigModal()" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-slate-100">🖼️ 1R 이미지</button>
+          <button onclick="simulateBots()" class="px-3 py-2 rounded-xl bg-indigo-600 text-xs font-bold text-white">🤖 봇 시뮬레이션</button>
           <button onclick="fullResetDB()" class="px-3 py-2 rounded-xl bg-rose-950 border border-rose-700 text-xs font-bold text-rose-200">전체 초기화</button>
         </div>
       </div>
 
       <!-- 명단 일괄 등록 및 당일 경품 수량 조절 패널 -->
-      <details class="mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4" ${list.length === 0 ? "open" : ""}>
+      <details id="rosterDetails" ontoggle="rosterPanelOpen = this.open" class="mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4" ${isDetailsOpen ? "open" : ""}>
         <summary class="font-extrabold text-sm cursor-pointer text-amber-300 flex justify-between items-center">
           <span>📋 명단 등록 & 당일 인원·경품 수량 맞추기</span>
-          <span class="text-xs font-bold ${totalPrizeQty === list.length ? 'text-emerald-400' : 'text-rose-400'}">
+          <span class="text-xs font-bold ${totalPrizeQty === list.length ? "text-emerald-400" : "text-rose-400"}">
             인원 ${list.length}명 / 경품 ${totalPrizeQty}개
           </span>
         </summary>
         <div class="mt-3 space-y-4">
-          <!-- 명단 입력 영역 -->
           <div class="space-y-2">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <label class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer">
                 📂 .txt 파일 불러오기
                 <input type="file" accept=".txt" onchange="handleTxtUpload(event)" class="hidden" />
               </label>
               <button onclick="addSinglePlayer()" class="px-3 py-2 rounded-xl bg-emerald-700 text-xs font-bold">+ 1명 추가</button>
+              <button onclick="fillTest21Players()" class="px-3 py-2 rounded-xl bg-cyan-700 text-xs font-bold">⚡ 테스트 21명 자동 채우기</button>
             </div>
-            <textarea id="rosterTextarea" rows="3" placeholder="이름을 줄바꿈 또는 쉼표(,)로 구분해 붙여넣으세요. 예: 홍길동, 김철수, 이영희..."
-              class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"></textarea>
+            <textarea id="rosterTextarea" rows="3" oninput="rosterDraft = this.value"
+              placeholder="이름을 줄바꿈 또는 쉼표(,)로 구분해 붙여넣으세요. 예: 홍길동, 김철수, 이영희..."
+              class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">${escapeHtml(rosterDraft)}</textarea>
             <button onclick="applyRosterFromText()" class="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs">
-              명단 DB 일괄 반영 (기존 데이터 초기화)
+              명단 DB 일괄 반영 (기존 게임 기록 초기화)
             </button>
           </div>
 
-          <!-- 오선택 이름 잠금 해제 -->
           ${list.length > 0 ? `
             <div class="pt-3 border-t border-slate-800 flex flex-wrap gap-2 items-center justify-between">
               <select id="resetClaimSelect" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs">
                 <option value="">오선택 이름 잠금 해제 선택...</option>
-                ${list.map(p => `<option value="${p.id}">${p.name} (${p.claimed ? '접속됨' : '미접속'})</option>`).join("")}
+                ${list.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${p.claimed ? "접속됨" : "미접속"})</option>`).join("")}
               </select>
               <button onclick="resetPlayerClaim(document.getElementById('resetClaimSelect').value)" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs font-bold">잠금 해제</button>
             </div>
-          ` : ''}
+          ` : ""}
 
-          <!-- 당일 불참자 발생 시 경품 수량 조절 -->
           <div class="pt-3 border-t border-slate-800">
             <div class="flex justify-between items-center mb-2">
-              <span class="text-xs font-extrabold text-cyan-300">🎁 경품별 수량 조절 (불참자 발생 시 수량 축소)</span>
-              <span class="text-xs font-black ${totalPrizeQty === list.length ? 'text-emerald-400' : 'text-amber-300'}">
+              <span class="text-xs font-extrabold text-cyan-300">🎁 경품별 수량 조절 (불참자 발생 시 수량 조절)</span>
+              <span class="text-xs font-black ${totalPrizeQty === list.length ? "text-emerald-400" : "text-amber-300"}">
                 총 ${totalPrizeQty}개 (참석 ${list.length}명)
               </span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
               ${activePrizes.map(pr => `
                 <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
-                  <span class="truncate pr-2"><b class="text-amber-400">${pr.rank}등</b> ${pr.name}</span>
+                  <span class="truncate pr-2"><b class="text-amber-400">${pr.rank}등</b> ${escapeHtml(pr.name)}</span>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <button onclick="updatePrizeQty('${pr.id}', -1)" class="w-6 h-6 rounded bg-slate-800 font-black">-</button>
                     <span class="w-5 text-center font-extrabold">${pr.qty}</span>
@@ -789,58 +1267,120 @@
         </div>
       </details>
 
-      <!-- 라운드 수동 진행 리모컨 -->
+      <!-- 라운드별 분리된 수동 진행 제어 UI -->
       <div class="mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div class="text-xs font-bold text-slate-400">🎮 수동 라운드 진행 제어 (타이머 없음 · 구두 안내 후 클릭)</div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-bold">
-          <button onclick="setStep('LOBBY')" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700">0. 로비 대기</button>
-          <button onclick="setStep('1R_TEST')" class="p-2.5 rounded-xl bg-indigo-900/60 border border-indigo-700">1R 연습 시작</button>
-          <button onclick="setStep('1R_TEST_RESULT')" class="p-2.5 rounded-xl bg-indigo-800">1R 연습 마감</button>
-          <button onclick="setStep('1R_MAIN')" class="p-2.5 rounded-xl bg-amber-600 text-slate-950">1R 본게임 시작</button>
-          <button onclick="close1RMainAndScore()" class="p-2.5 rounded-xl bg-amber-500 text-slate-950">1R 마감 & 정산</button>
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-extrabold text-slate-300">🎮 라운드별 수동 진행 제어 (타이머 없음 · 흰색 테두리가 현재 활성 단계)</span>
+        </div>
 
-          <button onclick="setStep('2R_TEST')" class="p-2.5 rounded-xl bg-indigo-900/60 border border-indigo-700">2R 연습 시작</button>
-          <button onclick="setStep('2R_TEST_RESULT')" class="p-2.5 rounded-xl bg-indigo-800">2R 연습 마감</button>
-          <button onclick="setStep('2R_MAIN')" class="p-2.5 rounded-xl bg-amber-600 text-slate-950">2R 본게임 시작</button>
-          <button onclick="close2RMainAndScore()" class="p-2.5 rounded-xl bg-amber-500 text-slate-950">2R 마감 & 숫자판</button>
-          <button onclick="setStep('2R_SUMMARY')" class="p-2.5 rounded-xl bg-emerald-600 text-white">2R 최종 정산표</button>
+        <!-- 0. 로비 -->
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="text-[11px] font-extrabold text-slate-400 mb-2">0. 로비</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            ${stepBtn("LOBBY", "0. 로비 대기", "bg-slate-800 text-white")}
+          </div>
+        </div>
 
-          <button onclick="setStep('3R_TEST')" class="p-2.5 rounded-xl bg-indigo-900/60 border border-indigo-700">3R 연습 시작</button>
-          <button onclick="setStep('3R_TEST_RESULT')" class="p-2.5 rounded-xl bg-indigo-800">3R 연습 마감</button>
-          <button onclick="setStep('3R_MAIN')" class="p-2.5 rounded-xl bg-amber-600 text-slate-950">3R 본게임 시작</button>
-          <button onclick="close3RMainAndScore()" class="p-2.5 rounded-xl bg-amber-500 text-slate-950">3R 마감 & 정산</button>
+        <!-- 1R 밸런스 게임 -->
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-[11px] font-extrabold text-amber-300">1R. 밸런스 게임 (연습: 짜장 vs 짬뽕 / 본게임: 11:20 vs 12:40)</span>
+            <button onclick="openImgConfigModal()" class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-bold">🖼️ 이미지 수정</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            ${stepBtn("1R_TEST", "1R 연습 시작", "bg-indigo-900/70 text-indigo-100")}
+            ${stepBtn("1R_TEST_RESULT", "1R 연습 마감", "bg-indigo-800 text-white")}
+            ${stepBtn("1R_MAIN", "1R 본게임 시작", "bg-amber-600 text-slate-950")}
+            ${stepBtn("1R_RESULT", "1R 마감 & 결과", "bg-amber-500 text-slate-950", "close1RMainAndScore()")}
+            ${stepBtn("1R_SUMMARY", "1R 최종 정산표", "bg-emerald-600 text-white")}
+          </div>
+        </div>
 
-          <button onclick="setStep('BETTING')" class="p-2.5 rounded-xl bg-cyan-600 text-slate-950">배팅 시작</button>
-          <button onclick="db.ref('state/blindMode').set(!stateData.blindMode)" class="p-2.5 rounded-xl bg-slate-800 border border-cyan-600 text-cyan-300">
-            블라인드: ${stateData.blindMode ? 'ON' : 'OFF'}
-          </button>
-          <button onclick="executeSSOTDraw()" ${stateData.drawLocked ? 'disabled' : ''} class="col-span-2 p-2.5 rounded-xl font-black ${stateData.drawLocked ? 'bg-slate-800 text-slate-500' : 'bg-rose-600 text-white'}">
-            ${stateData.drawLocked ? '🔒 선추첨 완료됨' : '🎲 배팅 마감 및 1~10등 선추첨 실행'}
-          </button>
+        <!-- 2R 눈치 숫자 게임 -->
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="text-[11px] font-extrabold text-amber-300 mb-2">2R. 눈치 숫자 게임 (1 ~ ${Math.max(21, list.length)})</div>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            ${stepBtn("2R_TEST", "2R 연습 시작", "bg-indigo-900/70 text-indigo-100")}
+            ${stepBtn("2R_TEST_RESULT", "2R 연습 마감", "bg-indigo-800 text-white")}
+            ${stepBtn("2R_MAIN", "2R 본게임 시작", "bg-amber-600 text-slate-950")}
+            ${stepBtn("2R_REVEAL", "2R 마감 & 숫자판", "bg-amber-500 text-slate-950", "close2RMainAndScore()")}
+            ${stepBtn("2R_SUMMARY", "2R 최종 정산표", "bg-emerald-600 text-white")}
+          </div>
+        </div>
+
+        <!-- 3R 멈출까, 한 번 더? -->
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="text-[11px] font-extrabold text-amber-300 mb-2">3R. 멈출까, 한 번 더?</div>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            ${stepBtn("3R_TEST", "3R 연습 시작", "bg-indigo-900/70 text-indigo-100")}
+            ${stepBtn("3R_TEST_RESULT", "3R 연습 마감", "bg-indigo-800 text-white")}
+            ${stepBtn("3R_MAIN", "3R 본게임 시작", "bg-amber-600 text-slate-950")}
+            ${stepBtn("3R_RESULT", "3R 마감 & 결과", "bg-amber-500 text-slate-950", "close3RMainAndScore()")}
+            ${stepBtn("3R_SUMMARY", "3R 최종 정산표", "bg-emerald-600 text-white")}
+          </div>
+        </div>
+
+        <!-- 배팅 · 경품 추첨 -->
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-cyan-500/30">
+          <div class="text-[11px] font-extrabold text-cyan-300 mb-2">배팅 · 경품 추첨</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            ${stepBtn("BETTING", "배팅 시작", "bg-cyan-600 text-slate-950")}
+            <button onclick="db.ref('state/blindMode').set(!stateData.blindMode)"
+              class="px-3 py-2.5 rounded-xl text-xs font-bold border ${stateData.blindMode ? "bg-cyan-950 border-cyan-400 text-cyan-200" : "bg-slate-800 border-slate-700 text-slate-300"}">
+              블라인드: ${stateData.blindMode ? "ON 🙈" : "OFF 📊"}
+            </button>
+            <button onclick="executeSSOTDraw()" ${stateData.drawLocked ? "disabled" : ""}
+              class="col-span-2 px-3 py-2.5 rounded-xl text-xs font-black transition ${
+                stateData.drawLocked
+                  ? (step === "REVEAL" ? "bg-rose-900/60 text-rose-200 ring-2 ring-white border-2 border-white" : "bg-slate-800 text-slate-500")
+                  : "bg-rose-600 hover:bg-rose-500 text-white"
+              }">
+              ${stateData.drawLocked ? (step === "REVEAL" ? "▶ 🔒 선추첨 완료 (추첨 공개 진행 중)" : "🔒 선추첨 완료됨") : "🎲 배팅 마감 및 1~10등 일괄 선추첨 실행"}
+            </button>
+          </div>
         </div>
       </div>
 
-      <!-- 2R 숫자판 수동 오픈 컨트롤 (스포일러 차단: 미오픈 타일은 Admin도 ? 표시) -->
+      <!-- 2R 숫자판 공개 컨트롤 (초기 전체 ? -> 0명 일괄 제거 -> 개별/전체 오픈) -->
       ${step === "2R_REVEAL" ? renderAdmin2RGrid(list) : ""}
 
-      <!-- 8단계 역순 공개 컨트롤 -->
+      <!-- 라운드 종료 후 최종 정산표 (전체 공 순위표 + 2R 하이라이트) -->
+      ${step === "1R_SUMMARY" ? renderBallLeaderboard(list, "1R 종료") : ""}
+      ${step === "2R_SUMMARY" ? renderAdmin2RSummaryHighlights(list) + renderBallLeaderboard(list, "2R 종료") : ""}
+      ${step === "3R_SUMMARY" ? renderBallLeaderboard(list, "3R 종료") : ""}
+
+      <!-- 9단계 역순 추첨 공개 컨트롤 -->
       ${step === "REVEAL" ? renderAdminRevealControl(activePrizes) : ""}
 
       <!-- 실시간 참가자 현황판 -->
       <div class="mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <div class="flex justify-between items-center mb-3">
-          <h2 class="text-sm font-extrabold">👥 참가자 현황 (${doneCount} / ${list.length}명 완료)</h2>
-          <span class="text-[11px] text-slate-400">진행 중에는 선택 옵션이 비공개됩니다</span>
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+          <h2 class="text-sm font-extrabold">
+            👥 참가자 현황 (${step === "REVEAL" ? `공개 당첨 ${doneCount} / ${list.length}명` : `${doneCount} / ${list.length}명 완료`})
+          </h2>
+          <span class="text-[11px] text-slate-400">
+            ${step === "REVEAL" ? "이미 공개된 경품의 당첨자만 표시됩니다 (스포일러 차단)" : "진행 중에는 선택 옵션이 비공개됩니다"}
+          </span>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-          ${list.map(p => renderAdminPlayerCard(p, step)).join("")}
+          ${list.map(p => renderAdminPlayerCard(p, step, revealedWinnersMap)).join("")}
         </div>
       </div>
     `;
+
+    // 포커스 복원
+    if (focusedId && document.getElementById(focusedId)) {
+      const target = document.getElementById(focusedId);
+      target.focus();
+      if (selStart !== null && typeof target.setSelectionRange === "function") {
+        target.setSelectionRange(selStart, selEnd);
+      }
+    }
   }
 
   function renderAdmin2RGrid(list) {
     const maxNum = Math.max(21, list.length);
+    const emptyCleared = !!stateData.r2EmptyCleared;
     const revealed = stateData.r2RevealedNums || {};
     const map = {};
     list.forEach(p => {
@@ -850,73 +1390,198 @@
         map[n].push(p.name);
       }
     });
+
     let cells = "";
     for (let i = 1; i <= maxNum; i++) {
       const names = map[i] || [];
-      if (names.length === 0) {
-        cells += `<div class="p-2 rounded-xl bg-slate-950/50 border border-slate-900 text-center opacity-25 text-xs">${i}<br/><span class="text-[10px]">0명</span></div>`;
+      const isEmpty = names.length === 0;
+
+      if (!emptyCleared) {
+        // 초기 상태: 1~N 전체가 ?로 표시 (빈 숫자 여부도 스포일러 차단)
+        cells += `
+          <div class="p-2.5 rounded-xl bg-slate-950 border-2 border-slate-700 text-center flex flex-col items-center justify-center min-h-[68px]">
+            <div class="font-black text-amber-300 text-base">${i}</div>
+            <div class="text-xs font-bold text-slate-400 mt-0.5">?</div>
+          </div>
+        `;
+      } else if (isEmpty) {
+        // 빈 숫자 일괄 소거 후: 0명 숫자 비활성화
+        cells += `
+          <div class="p-2 rounded-xl bg-slate-950/40 border border-slate-900 text-center opacity-25 flex flex-col items-center justify-center min-h-[68px]">
+            <div class="font-bold text-slate-600 text-sm line-through">${i}</div>
+            <div class="text-[10px] text-slate-700">0명</div>
+          </div>
+        `;
       } else if (!revealed[i]) {
-        cells += `<button onclick="reveal2RNumber(${i})" class="p-2 rounded-xl bg-amber-500/20 border-2 border-amber-400 text-center hover:bg-amber-500/30">
-          <div class="font-black text-amber-300 text-sm">${i}</div>
-          <div class="text-[10px] text-white">클릭 오픈 (?)</div>
-        </button>`;
+        // 남은 숫자 미오픈 상태 -> 클릭 오픈
+        cells += `
+          <button onclick="reveal2RNumber(${i})"
+            class="p-2.5 rounded-xl bg-amber-500/20 border-2 border-amber-400 text-center hover:bg-amber-500/30 active:scale-95 transition flex flex-col items-center justify-center min-h-[68px]">
+            <div class="font-black text-amber-300 text-base">${i}</div>
+            <div class="text-[11px] font-bold text-white mt-0.5">클릭 오픈 (?)</div>
+          </button>
+        `;
       } else if (names.length === 1) {
-        cells += `<div class="p-2 rounded-xl bg-emerald-500/20 border border-emerald-400 text-center">
-          <div class="font-black text-emerald-300 text-sm">${i}</div>
-          <div class="text-[11px] font-bold truncate">${names[0]}</div>
-        </div>`;
+        // 단독 생존 오픈 (이름 잘림 없음)
+        cells += `
+          <div class="p-2.5 rounded-xl bg-emerald-500/20 border-2 border-emerald-400 text-center flex flex-col items-center justify-center min-h-[68px]">
+            <div class="font-black text-emerald-300 text-sm">${i}</div>
+            <div class="text-xs font-extrabold text-white break-keep leading-tight mt-1">${escapeHtml(names[0])}</div>
+          </div>
+        `;
       } else {
-        cells += `<div class="p-2 rounded-xl bg-rose-500/20 border border-rose-500 text-center">
-          <div class="font-black text-rose-300 text-sm">${i} (${names.length})</div>
-          <div class="text-[10px] truncate">${names.join(',')}</div>
-        </div>`;
+        // 중복 아웃 오픈 (모든 참가자 이름 잘림 없이 전체 표시)
+        cells += `
+          <div class="p-2 rounded-xl bg-rose-500/20 border border-rose-500 text-center flex flex-col items-center justify-center min-h-[68px]">
+            <div class="font-black text-rose-300 text-xs">${i} <span class="text-[10px]">(${names.length}명)</span></div>
+            <div class="flex flex-wrap justify-center gap-1 mt-1">
+              ${names.map(nm => `<span class="text-[11px] font-bold text-rose-100 bg-rose-950/70 px-1.5 py-0.5 rounded leading-tight break-keep">${escapeHtml(nm)}</span>`).join("")}
+            </div>
+          </div>
+        `;
       }
     }
+
     return `
       <div class="mt-4 bg-slate-900 border border-amber-500/40 rounded-2xl p-4">
-        <div class="flex justify-between items-center mb-3">
-          <h3 class="text-sm font-extrabold text-amber-300">🔢 2R 숫자판 개별/일괄 오픈</h3>
-          <button onclick="revealAll2RNumbers()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-black">전체 한 번에 보기</button>
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+          <div>
+            <h3 class="text-sm font-extrabold text-amber-300">🔢 2R 숫자판 공개 컨트롤 (1 ~ ${maxNum})</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              ${emptyCleared ? "빈 숫자가 제거되었습니다. 남은 숫자를 클릭해 하나씩 공개하거나 전체 오픈하세요." : "먼저 [0명(빈 숫자) 한 번에 제거]를 눌러 빈 숫자를 소거하세요."}
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button onclick="clear2REmptyNumbers()" ${emptyCleared ? "disabled" : ""}
+              class="px-3 py-2 rounded-xl text-xs font-black ${emptyCleared ? "bg-slate-800 text-slate-500" : "bg-cyan-500 text-slate-950 shadow"}">
+              ${emptyCleared ? "✓ 빈 숫자 제거됨" : "🧹 0명(빈 숫자) 한 번에 제거"}
+            </button>
+            <button onclick="revealAll2RNumbers()" class="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
+              전체 한 번에 오픈
+            </button>
+          </div>
         </div>
-        <div class="grid grid-cols-5 sm:grid-cols-7 gap-2">${cells}</div>
+        <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">${cells}</div>
       </div>
     `;
   }
 
   function renderAdminRevealControl(activePrizes) {
-    const revealOrder = [...activePrizes].reverse();
+    const revealOrder = [...activePrizes].reverse(); // 0:10등 .. 6:4등
     const idx = stateData.revealIndex || 0;
-    const curPrize = revealOrder[idx];
-    const winners = resultsData[curPrize.id] || [];
+    const phase = stateData.revealPhase || "WAIT";
+    const isTop3 = idx === 7;
+    const isAllSummary = idx === 8;
+    const curPrize = idx <= 6 ? revealOrder[idx] : null;
+    const winners = curPrize ? (resultsData[curPrize.id] || []) : [];
+
+    const stageLabels = [
+      "10등", "9등", "8등", "7등", "6등", "5등", "4등", "TOP 3", "전체 명단"
+    ];
+
+    let bodyHtml = "";
+    if (isAllSummary) {
+      // 9단계: 전체 당첨자 명단 (1:1 자율 맞교환 안내 포함)
+      bodyHtml = `
+        <div class="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-center text-xs font-bold text-amber-200">
+          🤝 공식 안내: 모든 추첨이 완료되었습니다! 당첨자 간 <b class="text-white">1:1 자율 맞교환</b>이 가능합니다.
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          ${activePrizes.map(pr => {
+            const wList = resultsData[pr.id] || [];
+            return `
+              <div class="p-3 rounded-xl bg-slate-950 border ${pr.rank <= 3 ? "border-amber-500/50" : "border-slate-800"}">
+                <div class="flex justify-between items-center">
+                  <span class="font-black text-amber-400">${pr.rank}등</span>
+                  <span class="text-[11px] text-slate-400 truncate ml-2">${escapeHtml(pr.name)}</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  ${wList.length === 0
+                    ? `<span class="text-slate-500">배정 없음</span>`
+                    : wList.map(w => `<span class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 font-bold text-white">${escapeHtml(w.name)} <span class="text-cyan-300 text-[10px]">(${w.totalBalls}공)</span></span>`).join("")
+                  }
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="grid grid-cols-2 gap-2 text-xs font-black">
+          <button onclick="setRevealControl(${idx}, 'HINT')"
+            class="py-3 rounded-xl bg-cyan-600 text-slate-950 ${phase === "HINT" ? "ring-2 ring-white" : ""}">
+            ${isTop3 ? "8-1. TOP 3 배팅 비교표 공개" : "1단계: 투입 공 오름차순 힌트"}
+          </button>
+          <button onclick="setRevealControl(${idx}, 'OPEN')"
+            class="py-3 rounded-xl bg-amber-500 text-slate-950 ${phase === "OPEN" ? "ring-2 ring-white" : ""}">
+            ${isTop3 ? "8-2. TOP 3 포디움 최종 오픈" : "2단계: 당첨자 오픈"}
+          </button>
+        </div>
+      `;
+    }
 
     return `
       <div class="mt-4 bg-slate-900 border border-rose-500/50 rounded-2xl p-4 space-y-3">
-        <div class="flex justify-between items-center">
-          <h3 class="text-sm font-extrabold text-rose-300">🎁 추첨 공개 리모컨 (${idx + 1} / 8단계)</h3>
-          <span class="text-xs font-bold text-amber-300">${idx === 7 ? '👑 TOP 3 포디움' : `${curPrize.rank}등 · ${curPrize.name}`}</span>
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <h3 class="text-sm font-extrabold text-rose-300">🎁 추첨 공개 리모컨 (${idx + 1} / 9단계)</h3>
+          <span class="text-xs font-black text-amber-300">
+            ${isAllSummary ? "📋 9단계 · 전체 당첨자 명단" : isTop3 ? "👑 8단계 · TOP 3 배팅 비교 & 포디움" : `${curPrize.rank}등 · ${escapeHtml(curPrize.name)}`}
+          </span>
         </div>
-        <div class="grid grid-cols-2 gap-2 text-xs font-black">
-          <button onclick="setRevealControl(${idx}, 'HINT')" class="py-3 rounded-xl bg-cyan-600 text-slate-950">
-            ${idx === 7 ? '8-1. TOP 3 배팅 현황 공개' : '1단계: 투입 공 힌트 공개'}
-          </button>
-          <button onclick="setRevealControl(${idx}, 'OPEN')" class="py-3 rounded-xl bg-amber-500 text-slate-950">
-            ${idx === 7 ? '8-2. TOP 3 포디움 최종 오픈' : '2단계: 당첨자 오픈'}
-          </button>
+
+        <!-- 1~9단계 퀵 네비게이션 -->
+        <div class="grid grid-cols-5 sm:grid-cols-9 gap-1 text-[11px]">
+          ${stageLabels.map((lbl, i) => `
+            <button onclick="setRevealControl(${i}, ${i === 8 ? "'OPEN'" : "'WAIT'"})"
+              class="py-1.5 px-1 rounded-lg font-bold text-center transition ${
+                i === idx
+                  ? "bg-white text-slate-950 font-black"
+                  : i < idx
+                    ? "bg-emerald-950/60 text-emerald-300 border border-emerald-700/50"
+                    : "bg-slate-950 text-slate-400 border border-slate-800"
+              }">
+              ${lbl}
+            </button>
+          `).join("")}
         </div>
+
+        ${bodyHtml}
+
         <div class="flex justify-between items-center pt-2 border-t border-slate-800 text-xs">
-          <button onclick="setRevealControl(${Math.max(0, idx - 1)}, 'WAIT')" class="px-3 py-1.5 rounded-lg bg-slate-800">◀ 이전 단계</button>
-          <span class="text-slate-400">당첨 배정 인원: <b>${winners.length}명</b></span>
-          <button onclick="setRevealControl(${Math.min(7, idx + 1)}, 'WAIT')" class="px-3 py-1.5 rounded-lg bg-emerald-600 font-bold">다음 단계 ▶</button>
+          <button onclick="setRevealControl(${Math.max(0, idx - 1)}, 'WAIT')" ${idx === 0 ? "disabled" : ""}
+            class="px-3 py-1.5 rounded-lg ${idx === 0 ? "bg-slate-900 text-slate-600" : "bg-slate-800 text-white font-bold"}">◀ 이전 단계</button>
+          <span class="text-slate-400">
+            ${isAllSummary ? "최종 요약 화면" : isTop3 ? "최후의 3인 시상" : `당첨 배정 인원: <b class="text-white">${winners.length}명</b> · 현재: <b class="text-cyan-300">${phase}</b>`}
+          </span>
+          <button onclick="setRevealControl(${Math.min(8, idx + 1)}, ${idx + 1 === 8 ? "'OPEN'" : "'WAIT'"})" ${idx === 8 ? "disabled" : ""}
+            class="px-3 py-1.5 rounded-lg ${idx === 8 ? "bg-slate-900 text-slate-600" : "bg-emerald-600 text-white font-bold"}">다음 단계 ▶</button>
         </div>
       </div>
     `;
   }
 
-  function renderAdminPlayerCard(p, step) {
+  function renderAdminPlayerCard(p, step, revealedWinnersMap) {
     let statusHtml = "";
+    let cardHighlight = "bg-slate-950 border-slate-800";
     const isPlayingPhase = ["LOBBY", "1R_TEST", "1R_MAIN", "2R_TEST", "2R_MAIN", "3R_TEST", "3R_MAIN", "BETTING"].includes(step);
 
-    if (isPlayingPhase) {
+    if (step === "REVEAL") {
+      const won = revealedWinnersMap[p.id];
+      if (won) {
+        cardHighlight = won.rank <= 3
+          ? "bg-amber-500/15 border-amber-400"
+          : "bg-emerald-500/10 border-emerald-500/50";
+        statusHtml = `
+          <div class="text-[11px] font-black ${won.rank <= 3 ? "text-amber-300" : "text-emerald-300"} leading-snug">
+            🏆 ${won.rank}등 당첨
+          </div>
+          <div class="text-[10px] text-slate-200 leading-tight mt-0.5 break-keep">${escapeHtml(won.name)}</div>
+        `;
+      } else {
+        statusHtml = `<span class="text-slate-400">추첨 대기 중 · 총 <b class="text-amber-300">${p.bonusBalls ?? 2}공</b></span>`;
+      }
+    } else if (isPlayingPhase) {
       let done = false;
       if (step === "LOBBY") done = p.claimed;
       if (step === "1R_TEST") done = !!p.r1Test;
@@ -930,26 +1595,26 @@
         done = used >= (p.bonusBalls ?? 2);
       }
       statusHtml = done
-        ? `<span class="text-emerald-400 font-bold">선택 완료</span>`
-        : `<span class="text-amber-400">고르는 중...</span>`;
-    } else if (step === "1R_RESULT") {
+        ? `<span class="text-emerald-400 font-bold">✓ 완료</span>`
+        : `<span class="text-amber-400">진행 중...</span>`;
+    } else if (step === "1R_RESULT" || step === "1R_SUMMARY") {
       const c = p.r1Main?.choice === "A" ? "11:20" : p.r1Main?.choice === "B" ? "12:40" : "미제출";
-      statusHtml = `<span>${c}${p.r1Main?.confident ? '(확신)' : ''} · <b class="text-amber-300">+${p.r1Main?.earned ?? 1}공</b></span>`;
+      statusHtml = `<span>${c}${p.r1Main?.confident ? "(확신)" : ""} · <b class="text-amber-300">+${p.r1Main?.earned ?? 1}공</b></span>`;
     } else if (step === "2R_SUMMARY") {
-      statusHtml = `<span>${p.r2Main?.num ? p.r2Main.num + '번' : '미제출'} · <b class="text-amber-300">+${p.r2Main?.earned ?? 1}공</b></span>`;
-    } else if (step === "3R_RESULT") {
-      statusHtml = `<span>${p.r3Main?.status === 'BOMBED' ? '💥폭탄' : p.r3Main?.stage + '단계'} · <b class="text-amber-300">+${p.r3Main?.earned ?? 0}공</b></span>`;
+      statusHtml = `<span>${p.r2Main?.num ? p.r2Main.num + "번" : "미제출"} · <b class="text-amber-300">+${p.r2Main?.earned ?? 1}공</b></span>`;
+    } else if (step === "3R_RESULT" || step === "3R_SUMMARY") {
+      statusHtml = `<span>${p.r3Main?.status === "BOMBED" ? "💥폭탄" : (p.r3Main?.stage || 0) + "단계"} · <b class="text-amber-300">+${p.r3Main?.earned ?? 0}공</b></span>`;
     } else {
       statusHtml = `<span class="text-amber-300 font-bold">총 ${p.bonusBalls ?? 2}공</span>`;
     }
 
     return `
-      <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex justify-between items-center">
-        <div>
-          <span class="font-bold text-white">${p.name}</span>
+      <div class="p-2.5 rounded-xl border ${cardHighlight} flex justify-between items-start gap-2">
+        <div class="min-w-0">
+          <div class="font-bold text-white break-keep">${escapeHtml(p.name)}</div>
           <div class="mt-0.5">${statusHtml}</div>
         </div>
-        ${step === "LOBBY" ? `<button onclick="removeSinglePlayer('${p.id}')" class="text-[10px] text-rose-400 px-2 py-1 rounded bg-rose-950/60 font-bold">삭제</button>` : ''}
+        ${step === "LOBBY" ? `<button onclick="removeSinglePlayer('${p.id}')" class="shrink-0 text-[10px] text-rose-400 px-2 py-1 rounded bg-rose-950/60 font-bold">삭제</button>` : ""}
       </div>
     `;
   }
