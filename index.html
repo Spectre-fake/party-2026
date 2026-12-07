@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>2026 송년회 미니게임 & 경품 추첨</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-8px) rotate(-1deg); }
+      40% { transform: translateX(8px) rotate(1deg); }
+      60% { transform: translateX(-6px); }
+      80% { transform: translateX(6px); }
+    }
+    .animate-shake { animation: shake 0.45s ease-in-out; }
+    .gold-win {
+      background: linear-gradient(135deg, #fef08a 0%, #f59e0b 50%, #d97706 100%);
+      color: #1e1b4b;
+    }
+    body {
+      min-height: 100dvh;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-[100dvh] font-sans select-none flex flex-col">
+
+<script>
+  // =========================================================================
+  // 1. Firebase 실시간 데이터베이스 연결 설정
+  // =========================================================================
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyBWFtmu_S2g5vD4u5FlMkktDpOyRhAdKSU",
+    authDomain: "ss-core-2026-year-end.firebaseapp.com",
+    databaseURL: "https://ss-core-2026-year-end-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "ss-core-2026-year-end",
+    storageBucket: "ss-core-2026-year-end.firebasestorage.app",
+    messagingSenderId: "1050627101421",
+    appId: "1:1050627101421:web:832ec5b44eb95602cbb2e4"
+  };
+
+  const DEFAULT_PRIZES = [
+    { id: "prize_01", rank: 1, name: "갤럭시 버즈4 프로", defaultQty: 1 },
+    { id: "prize_02", rank: 2, name: "코닥 사진 인화기 (Mini 3 Retro)", defaultQty: 1 },
+    { id: "prize_03", rank: 3, name: "JBL FLIP 7 블루투스 스피커", defaultQty: 1 },
+    { id: "prize_04", rank: 4, name: "AULA F108 독거미 키보드", defaultQty: 1 },
+    { id: "prize_05", rank: 5, name: "에르메스 2종 바디로션 세트", defaultQty: 2 },
+    { id: "prize_06", rank: 6, name: "바나나맛 우유 도자기 식기세트", defaultQty: 3 },
+    { id: "prize_07", rank: 7, name: "스탠리 퀜처 텀블러 (887ml)", defaultQty: 3 },
+    { id: "prize_08", rank: 8, name: "루치펠로 치약 & 마우스워시 6종", defaultQty: 3 },
+    { id: "prize_09", rank: 9, name: "탬버린즈 핸드크림 & 립밤 세트", defaultQty: 3 },
+    { id: "prize_10", rank: 10, name: "삼성 맥세이프 보조배터리", defaultQty: 3 }
+  ];
+
+  firebase.initializeApp(FIREBASE_CONFIG);
+  const db = firebase.database();
+
+  // =========================================================================
+  // 2. 카카오톡 인앱 브라우저 감지 및 외부 브라우저 탈출 처리
+  // =========================================================================
+  const ua = navigator.userAgent || "";
+  const isKakao = /KAKAOTALK/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+  if (isKakao && isAndroid) {
+    const cleanUrl = location.href.replace(/^https?:\/\//i, "");
+    location.href = `intent://${cleanUrl}#Intent;scheme=https;package=com.android.chrome;end`;
+  }
+
+  // =========================================================================
+  // 3. 전역 상태 및 사운드/진동 효과 엔진 (iOS Safari 호환)
+  // =========================================================================
+  let myId = localStorage.getItem("party_player_id") || null;
+  let stateData = {
+    currentStep: "LOBBY",
+    blindMode: false,
+    r2RevealedNums: {},
+    revealIndex: 0,
+    revealPhase: "WAIT"
+  };
+  let playersData = {};
+  let betsData = {};
+  let resultsData = {};
+  let r3BoxesData = {};
+  let prizeConfigData = {};
+  let localBets = {};
+  let betSyncTimer = null;
+  let audioCtx = null;
+  let soundEnabled = true;
+  let lastEffectKey = "";
+
+  function getActivePrizes() {
+    return DEFAULT_PRIZES.map(p => ({
+      ...p,
+      qty: prizeConfigData[p.id] !== undefined ? Number(prizeConfigData[p.id]) : p.defaultQty
+    }));
+  }
+
+  function unlockAudio() {
+    if (!audioCtx) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (AudioContext) audioCtx = new AudioContext();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    if (audioCtx) {
+      try {
+        const buf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(audioCtx.destination);
+        src.start(0);
+      } catch (e) {}
+    }
+  }
+
+  function playTone(freq = 520, duration = 0.14, type = "triangle") {
+    if (!soundEnabled) return;
+    unlockAudio();
+    if (!audioCtx) return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch (e) {}
+  }
+
+  function triggerImpact(isWin = false) {
+    if (navigator.vibrate) {
+      navigator.vibrate(isWin ? [120, 60, 200] : [80]);
+    }
+    const app = document.getElementById("app");
+    if (app) {
+      app.classList.remove("animate-shake");
+      void app.offsetWidth;
+      app.classList.add("animate-shake");
+    }
+    if (isWin) {
+      playTone(523.25, 0.12);
+      setTimeout(() => playTone(659.25, 0.12), 110);
+      setTimeout(() => playTone(783.99, 0.28), 220);
+    } else {
+      playTone(440, 0.12);
+    }
+  }
+
+  function showToast(msg, type = "info") {
+    const box = document.getElementById("toastContainer");
+    if (!box) return;
+    const el = document.createElement("div");
+    const color = type === "error" ? "bg-rose-600 text-white" : "bg-slate-800 text-amber-300 border border-amber-500/40";
+    el.className = `px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg transition-opacity duration-300 ${color}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      setTimeout(() => el.remove(), 300);
+    }, 2200);
+  }
+
+  // 커스텀 확인 모달 (alert/confirm 미사용 원칙 준수)
+  let pendingConfirmAction = null;
+  function openConfirmModal(title, bodyHtml, onConfirm) {
+    document.getElementById("modalTitle").textContent = title;
+    document.getElementById("modalBody").innerHTML = bodyHtml;
+    pendingConfirmAction = onConfirm;
+    document.getElementById("customModal").classList.remove("hidden");
+  }
+  function closeModal() {
+    document.getElementById("customModal").classList.add("hidden");
+    pendingConfirmAction = null;
+  }
+  function handleModalConfirm() {
+    if (typeof pendingConfirmAction === "function") pendingConfirmAction();
+    closeModal();
+  }
+</script>
+
+<!-- iOS 카카오톡 인앱 브라우저 경고 배너 -->
+<div id="kakaoIosBanner" class="hidden bg-rose-600 text-white px-4 py-3 text-xs leading-relaxed border-b border-rose-400">
+  <div class="max-w-md mx-auto flex items-center justify-between gap-2">
+    <div>
+      <p class="font-extrabold">⚠️ 카카오톡 브라우저로 접속하셨습니다!</p>
+      <p class="mt-0.5 text-rose-100">우측 하단 <b>[⋮]</b> 또는 공유 버튼 → <b>[Safari로 열기]</b>를 눌러야 소리와 게임 기록이 유지됩니다.</p>
+    </div>
+    <button onclick="copyCurrentUrl()" class="shrink-0 px-3 py-2 rounded-lg bg-white text-rose-700 font-extrabold text-[11px]">
+      주소 복사
+    </button>
+  </div>
+</div>
+
+<!-- 상단 고정 상태 바 -->
+<header id="topBar" class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between hidden">
+  <div class="flex items-center gap-2 min-w-0">
+    <span id="headerName" class="font-extrabold text-amber-400 text-base truncate"></span>
+    <span id="headerStepBadge" class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold">대기</span>
+  </div>
+  <div class="flex items-center gap-2 shrink-0">
+    <button onclick="toggleSound()" id="soundBtn" class="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 font-bold">🔊 소리 ON</button>
+    <div class="bg-amber-500/20 border border-amber-500/40 px-3 py-1 rounded-full text-xs font-bold text-amber-300">
+      보너스 공 <span id="headerBalls" class="text-sm text-white font-black">2</span>개
+    </div>
+  </div>
+</header>
+
+<!-- 메인 콘텐츠 컨테이너 -->
+<main id="app" class="flex-1 w-full max-w-md mx-auto p-4 pb-24"></main>
+
+<!-- 토스트 알림 컨테이너 -->
+<div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
+
+<!-- 커스텀 확인 모달 -->
+<div id="customModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl">
+    <h3 id="modalTitle" class="text-base font-extrabold text-white"></h3>
+    <div id="modalBody" class="text-xs text-slate-300 mt-2 leading-relaxed"></div>
+    <div class="grid grid-cols-2 gap-2 mt-5">
+      <button onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs">취소</button>
+      <button onclick="handleModalConfirm()" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-xs">확인</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  if (isKakao && isIOS) {
+    document.getElementById("kakaoIosBanner").classList.remove("hidden");
+  }
+
+  function copyCurrentUrl() {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(location.href).then(() => showToast("주소가 복사되었습니다. Safari에 붙여넣으세요!"));
+    }
+  }
+
+  function toggleSound() {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) {
+      unlockAudio();
+      playTone(620, 0.1);
+    }
+    document.getElementById("soundBtn").textContent = soundEnabled ? "🔊 소리 ON" : "🔇 소리 OFF";
+  }
+
+  // =========================================================================
+  // 4. Firebase 실시간 구독 리스너
+  // =========================================================================
+  db.ref("state").on("value", snap => {
+    stateData = snap.val() || stateData;
+    render();
+  });
+
+  db.ref("prizeConfig").on("value", snap => {
+    prizeConfigData = snap.val() || {};
+    if (stateData.currentStep === "BETTING" || stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("players").on("value", snap => {
+    playersData = snap.val() || {};
+    if (myId && (!playersData[myId] || !playersData[myId].claimed)) {
+      localStorage.removeItem("party_player_id");
+      myId = null;
+    }
+    render();
+  });
+
+  db.ref("bets").on("value", snap => {
+    betsData = snap.val() || {};
+    if (myId && betsData[myId] && !betSyncTimer) {
+      localBets = { ...betsData[myId] };
+    }
+    if (stateData.currentStep === "BETTING" || stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("results").on("value", snap => {
+    resultsData = snap.val() || {};
+    if (stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("r3Boxes").on("value", snap => {
+    r3BoxesData = snap.val() || {};
+    if (stateData.currentStep === "3R_TEST" || stateData.currentStep === "3R_MAIN") render();
+  });
+
+  // =========================================================================
+  // 5. 이름 선택 및 세션 잠금
+  // =========================================================================
+  function claimPlayer(pid) {
+    const p = playersData[pid];
+    if (!p || p.claimed) return;
+    openConfirmModal(
+      "본인 이름 확인",
+      `<span class="text-amber-400 font-extrabold text-sm">"${p.name}"</span> 님이 맞습니까?<br/>확인 후에는 진행자만 초기화할 수 있습니다.`,
+      () => {
+        unlockAudio();
+        playTone(600, 0.14);
+        myId = pid;
+        localStorage.setItem("party_player_id", pid);
+        db.ref(`players/${pid}/claimed`).set(true);
+        showToast(`${p.name}님 환영합니다! 보너스 공 +2개 지급`);
+        render();
+      }
+    );
+  }
+
+  // =========================================================================
+  // 6. 메인 화면 라우터
+  // =========================================================================
+  function render() {
+    const app = document.getElementById("app");
+    const topBar = document.getElementById("topBar");
+    const playerList = Object.values(playersData);
+
+    // 미입장 시 로비 이름 선택 화면
+    if (!myId || !playersData[myId]) {
+      topBar.classList.add("hidden");
+      app.innerHTML = `
+        <div class="text-center py-5">
+          <p class="text-[11px] uppercase tracking-widest text-amber-400 font-bold">2026 Year-End Party</p>
+          <h1 class="text-2xl font-black mt-1">송년회 미니게임 & 경품 추첨</h1>
+          <p class="text-xs text-slate-400 mt-2">본인의 이름을 선택해 입장하세요.<br/>입장 즉시 <span class="text-amber-300 font-bold">기본 보너스 공 +2개</span>가 지급됩니다.</p>
+        </div>
+
+        <div class="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center gap-2 text-xs text-amber-200 font-semibold">
+          <span>🔇 매너모드(무음) 해제 및</span>
+          <span class="text-amber-400 font-extrabold">🔊 소리를 켜주세요!</span>
+        </div>
+
+        ${playerList.length === 0 ? `
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-slate-400 text-xs leading-relaxed">
+            진행자가 참가자 명단을 등록할 때까지 잠시 기다려 주세요...
+          </div>
+        ` : `
+          <div class="grid grid-cols-3 gap-2.5">
+            ${playerList.map(p => `
+              <button onclick="claimPlayer('${p.id}')" ${p.claimed ? "disabled" : ""}
+                class="py-3.5 px-2 rounded-xl font-extrabold text-sm border transition ${
+                  p.claimed
+                    ? "bg-slate-900/40 border-slate-800/60 text-slate-600 cursor-not-allowed line-through"
+                    : "bg-slate-900 border-slate-700 hover:border-amber-400 active:scale-95 text-white shadow"
+                }">
+                ${p.name}
+              </button>
+            `).join("")}
+          </div>
+        `}
+      `;
+      return;
+    }
+
+    const me = playersData[myId];
+    topBar.classList.remove("hidden");
+    document.getElementById("headerName").textContent = me.name;
+    document.getElementById("headerBalls").textContent = me.bonusBalls ?? 2;
+
+    const stepNames = {
+      LOBBY: "입장 대기",
+      "1R_TEST": "1R 연습", "1R_TEST_RESULT": "1R 연습 결과",
+      "1R_MAIN": "1R 본게임", "1R_RESULT": "1R 결과",
+      "2R_TEST": "2R 연습", "2R_TEST_RESULT": "2R 연습 결과",
+      "2R_MAIN": "2R 본게임", "2R_REVEAL": "2R 숫자 공개", "2R_SUMMARY": "2R 최종 정산",
+      "3R_TEST": "3R 연습", "3R_TEST_RESULT": "3R 연습 결과",
+      "3R_MAIN": "3R 본게임", "3R_RESULT": "3R 결과",
+      BETTING: "보너스 공 배팅",
+      REVEAL: "경품 추첨 공개"
+    };
+    document.getElementById("headerStepBadge").textContent = stepNames[stateData.currentStep] || stateData.currentStep;
+
+    const step = stateData.currentStep;
+    if (step === "LOBBY") return renderLobby(app, me, playerList);
+    if (step === "1R_TEST") return render1RTest(app, me);
+    if (step === "1R_TEST_RESULT") return render1RTestResult(app, playerList);
+    if (step === "1R_MAIN") return render1RMain(app, me);
+    if (step === "1R_RESULT") return render1RResult(app, me, playerList);
+    if (step === "2R_TEST") return render2RTest(app, me, playerList.length);
+    if (step === "2R_TEST_RESULT") return render2RTestResult(app, playerList);
+    if (step === "2R_MAIN") return render2RMain(app, me, playerList.length);
+    if (step === "2R_REVEAL") return render2RReveal(app, playerList);
+    if (step === "2R_SUMMARY") return render2RSummary(app, me, playerList);
+    if (step === "3R_TEST") return render3RPlay(app, me, true);
+    if (step === "3R_TEST_RESULT") return render3RTestResult(app, me);
+    if (step === "3R_MAIN") return render3RPlay(app, me, false);
+    if (step === "3R_RESULT") return render3RResult(app, me);
+    if (step === "BETTING") return renderBetting(app, me, playerList);
+    if (step === "REVEAL") return renderReveal(app, me, playerList);
+  }
+
+  // --- LOBBY ---
+  function renderLobby(app, me, playerList) {
+    const joined = playerList.filter(p => p.claimed).length;
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-3">
+        <div class="text-4xl mb-2">🥂</div>
+        <h2 class="text-xl font-black text-white">${me.name}님, 입장 완료!</h2>
+        <p class="text-xs text-slate-400 mt-1.5">현재 <span class="text-amber-400 font-extrabold">${joined} / ${playerList.length}명</span> 접속 완료</p>
+
+        <div class="mt-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 font-bold">
+          🔊 휴대폰 매너모드를 해제하고 볼륨을 켜두세요!
+        </div>
+
+        <div class="mt-4 p-4 rounded-xl bg-slate-950 border border-slate-800 text-left text-xs text-slate-300 space-y-2 leading-relaxed">
+          <p class="font-extrabold text-amber-300">📌 진행 규칙 요약</p>
+          <p>• 10개 경품함마다 내 이름 공 <b>기본 1개</b>가 이미 고정되어 있습니다.</p>
+          <p>• 입장 보너스 <b>+2공</b>과 3개 라운드에서 획득한 공을 원하는 경품에 추가 배팅합니다.</p>
+          <p>• 모든 라운드는 타이머 없이 진행자 구두 안내에 따라 수동 마감됩니다.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  // --- 1R: 회사 공감 밸런스 게임 ---
+  function submit1RTest(choice) {
+    playTone(540, 0.1);
+    db.ref(`players/${myId}/r1Test`).set(choice);
+  }
+  function render1RTest(app, me) {
+    const sel = me.r1Test;
+    app.innerHTML = `
+      <div class="mt-2">
+        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300">1R 연습 게임 (보너스 공 없음)</span>
+        <h2 class="text-xl font-black mt-2">평생 딱 하나만 먹는다면?</h2>
+        <p class="text-xs text-slate-400 mt-1">더 많은 사람이 고른 쪽이 승리합니다. 감을 잡아보세요!</p>
+        <div class="grid grid-cols-1 gap-3 mt-5">
+          <button onclick="submit1RTest('A')" class="p-5 rounded-2xl border-2 text-left transition active:scale-[0.98] ${sel === 'A' ? 'border-amber-400 bg-amber-500/20' : 'border-slate-800 bg-slate-900'}">
+            <div class="text-lg font-black">🍜 짜장면</div>
+            <div class="text-xs text-slate-400 mt-1">달콤 짭짤한 근본의 맛</div>
+          </button>
+          <button onclick="submit1RTest('B')" class="p-5 rounded-2xl border-2 text-left transition active:scale-[0.98] ${sel === 'B' ? 'border-amber-400 bg-amber-500/20' : 'border-slate-800 bg-slate-900'}">
+            <div class="text-lg font-black">🌶️ 짬뽕</div>
+            <div class="text-xs text-slate-400 mt-1">얼큰 시원한 해장 국물</div>
+          </button>
+        </div>
+        <p class="text-center text-xs text-slate-400 mt-4">${sel ? `✅ 선택 완료 (${sel === 'A' ? '짜장면' : '짬뽕'}) — 마감 전까지 변경 가능` : '버튼을 눌러 선택해 주세요'}</p>
+      </div>
+    `;
+  }
+  function render1RTestResult(app, playerList) {
+    const a = playerList.filter(p => p.r1Test === 'A').length;
+    const b = playerList.filter(p => p.r1Test === 'B').length;
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
+        <span class="text-xs text-indigo-300 font-bold">1R 연습 게임 결과</span>
+        <h2 class="text-xl font-black mt-1">우리 팀의 선택은?</h2>
+        <div class="grid grid-cols-2 gap-3 mt-5">
+          <div class="p-4 rounded-xl bg-slate-950 border ${a >= b ? 'border-amber-400' : 'border-slate-800'}">
+            <div class="text-sm font-bold">🍜 짜장면</div>
+            <div class="text-2xl font-black text-amber-400 mt-1">${a}명</div>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-950 border ${b >= a ? 'border-amber-400' : 'border-slate-800'}">
+            <div class="text-sm font-bold">🌶️ 짬뽕</div>
+            <div class="text-2xl font-black text-amber-400 mt-1">${b}명</div>
+          </div>
+        </div>
+        <p class="text-xs text-slate-400 mt-4">잠시 후 보너스 공이 걸린 1R 본게임이 시작됩니다!</p>
+      </div>
+    `;
+  }
+
+  let r1Choice = null;
+  let r1Conf = false;
+  function select1RMain(choice) {
+    r1Choice = choice;
+    playTone(560, 0.1);
+    save1RMain();
+  }
+  function toggle1RConf() {
+    r1Conf = !r1Conf;
+    playTone(r1Conf ? 720 : 420, 0.1);
+    if (r1Choice) save1RMain();
+    else render();
+  }
+  function save1RMain() {
+    if (!r1Choice) return;
+    db.ref(`players/${myId}/r1Main`).set({ choice: r1Choice, confident: r1Conf, earned: 0 });
+  }
+  function render1RMain(app, me) {
+    if (me.r1Main && !r1Choice) {
+      r1Choice = me.r1Main.choice;
+      r1Conf = !!me.r1Main.confident;
+    }
+    app.innerHTML = `
+      <div class="mt-2">
+        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">1R 본게임 · 무기명 다수결</span>
+        <h2 class="text-xl font-black mt-2">더 선호하는 회사 점심시간은?</h2>
+        <p class="text-xs text-slate-400 mt-1">다수파 적중 <b>+3공</b> / 소수파 <b>+1공</b> (누가 무엇을 골랐는지는 비공개)</p>
+
+        <div class="grid grid-cols-1 gap-3 mt-4">
+          <button onclick="select1RMain('A')" class="p-5 rounded-2xl border-2 text-left transition active:scale-[0.98] ${r1Choice === 'A' ? 'border-amber-400 bg-amber-500/20' : 'border-slate-800 bg-slate-900'}">
+            <div class="text-lg font-black">🕚 11:20 첫 타임</div>
+            <div class="text-xs text-slate-400 mt-1">배고픔 빠른 해결, 대신 오후가 길다</div>
+          </button>
+          <button onclick="select1RMain('B')" class="p-5 rounded-2xl border-2 text-left transition active:scale-[0.98] ${r1Choice === 'B' ? 'border-amber-400 bg-amber-500/20' : 'border-slate-800 bg-slate-900'}">
+            <div class="text-lg font-black">🕧 12:40 마지막 타임</div>
+            <div class="text-xs text-slate-400 mt-1">오후가 짧다, 대신 오전 공복을 버텨야 한다</div>
+          </button>
+        </div>
+
+        <div class="mt-4 p-4 rounded-2xl bg-slate-900 border ${r1Conf ? 'border-rose-500 bg-rose-950/30' : 'border-slate-800'} flex items-center justify-between gap-3">
+          <div>
+            <div class="text-sm font-extrabold text-rose-300">🔥 확신 스위치 (하이리스크)</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">ON 시 다수파 적중 <b>+5공</b> / 실패 <b>0공</b></div>
+          </div>
+          <button onclick="toggle1RConf()" class="shrink-0 px-4 py-2.5 rounded-xl font-black text-xs ${r1Conf ? 'bg-rose-500 text-white' : 'bg-slate-800 text-slate-300'}">
+            ${r1Conf ? 'ON 적용됨' : 'OFF'}
+          </button>
+        </div>
+
+        <p class="text-center text-xs text-slate-400 mt-4">${r1Choice ? '✅ 제출 완료! 진행자 마감 전까지 변경 가능합니다.' : '선택지를 눌러 제출해 주세요.'}</p>
+      </div>
+    `;
+  }
+  function render1RResult(app, me, playerList) {
+    const a = playerList.filter(p => p.r1Main?.choice === 'A').length;
+    const b = playerList.filter(p => p.r1Main?.choice === 'B').length;
+    const earned = me.r1Main?.earned ?? 1;
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
+        <span class="text-xs text-amber-300 font-bold">1R 본게임 결과 (무기명 집계)</span>
+        <h2 class="text-xl font-black mt-1">점심시간 투표 결과</h2>
+        <div class="grid grid-cols-2 gap-3 mt-5">
+          <div class="p-4 rounded-xl bg-slate-950 border ${a >= b ? 'border-amber-400' : 'border-slate-800'}">
+            <div class="text-sm font-bold">🕚 11:20</div>
+            <div class="text-2xl font-black text-amber-400 mt-1">${a}명</div>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-950 border ${b >= a ? 'border-amber-400' : 'border-slate-800'}">
+            <div class="text-sm font-bold">🕧 12:40</div>
+            <div class="text-2xl font-black text-amber-400 mt-1">${b}명</div>
+          </div>
+        </div>
+        <div class="mt-5 p-4 rounded-xl bg-amber-500/15 border border-amber-500/40">
+          <div class="text-xs text-amber-200">${me.name}님 획득 보상</div>
+          <div class="text-2xl font-black text-amber-400 mt-1">+${earned}공</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // --- 2R: 1~N 눈치 숫자 게임 ---
+  function submit2RTest(num) {
+    playTone(540, 0.08);
+    db.ref(`players/${myId}/r2Test`).set(num);
+  }
+  function render2RTest(app, me, totalN) {
+    const maxNum = Math.max(21, totalN);
+    const sel = me.r2Test;
+    let btns = "";
+    for (let i = 1; i <= maxNum; i++) {
+      btns += `<button onclick="submit2RTest(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${sel === i ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 border-slate-800 text-white'}">${i}</button>`;
+    }
+    app.innerHTML = `
+      <div class="mt-2">
+        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300">2R 연습 게임 (보너스 공 없음)</span>
+        <h2 class="text-xl font-black mt-2">1 ~ ${maxNum} 눈치 숫자 연습</h2>
+        <p class="text-xs text-slate-400 mt-1">다른 사람과 겹치지 않는 가장 큰 숫자를 노려보세요!</p>
+        <div class="grid grid-cols-5 gap-2 mt-4">${btns}</div>
+        <p class="text-center text-xs text-slate-400 mt-4">${sel ? `선택한 숫자: <b class="text-amber-300">${sel}</b> (마감 전 변경 가능)` : '숫자를 하나 선택하세요'}</p>
+      </div>
+    `;
+  }
+  function render2RTestResult(app, playerList) {
+    const maxNum = Math.max(21, playerList.length);
+    const map = {};
+    playerList.forEach(p => {
+      if (p.r2Test) {
+        if (!map[p.r2Test]) map[p.r2Test] = [];
+        map[p.r2Test].push(p.name);
+      }
+    });
+    let cells = "";
+    for (let i = 1; i <= maxNum; i++) {
+      const names = map[i] || [];
+      const cls = names.length === 0 ? "bg-slate-900/40 text-slate-600 border-slate-800/50"
+        : names.length === 1 ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+        : "bg-rose-500/20 border-rose-500 text-rose-300";
+      cells += `<div class="p-2 rounded-xl border text-center ${cls}">
+        <div class="font-black text-sm">${i}</div>
+        <div class="text-[10px] truncate mt-0.5">${names.length === 0 ? '-' : names.join(',')}</div>
+      </div>`;
+    }
+    app.innerHTML = `
+      <div class="mt-2">
+        <h2 class="text-base font-black text-center">2R 연습 결과 (초록: 단독 / 빨강: 중복)</h2>
+        <div class="grid grid-cols-4 gap-1.5 mt-3">${cells}</div>
+      </div>
+    `;
+  }
+
+  function submit2RMain(num) {
+    playTone(580, 0.08);
+    db.ref(`players/${myId}/r2Main`).set({ num, earned: 0, status: "SUBMITTED", rankLabel: "" });
+  }
+  function render2RMain(app, me, totalN) {
+    const maxNum = Math.max(21, totalN);
+    const sel = me.r2Main?.num || null;
+    let btns = "";
+    for (let i = 1; i <= maxNum; i++) {
+      btns += `<button onclick="submit2RMain(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${sel === i ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 border-slate-800 text-white'}">${i}</button>`;
+    }
+    app.innerHTML = `
+      <div class="mt-2">
+        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">2R 본게임 · 변칙: 최소 숫자 생존상</span>
+        <h2 class="text-xl font-black mt-2">1 ~ ${maxNum} 비밀 숫자 선택</h2>
+        <div class="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-xl p-3 mt-2 space-y-1 leading-relaxed">
+          <p>• 단독 생존 큰 수 순: <b>1위 +5공 / 2위 +4공 / 3위 +3공 / 4위~ +2공</b></p>
+          <p>• <span class="text-cyan-300 font-bold">역발상 변칙:</span> 단독 생존 중 <b>가장 작은 숫자</b>도 <b>+4공</b>!</p>
+          <p>• 2명 이상 겹치면 중복 아웃 (참가상 <b>+1공</b>)</p>
+        </div>
+        <div class="grid grid-cols-5 gap-2 mt-3">${btns}</div>
+        <p class="text-center text-xs text-slate-400 mt-3">${sel ? `✅ 선택한 비밀 숫자: <b class="text-amber-300">${sel}</b>` : '숫자를 하나 선택해 주세요'}</p>
+      </div>
+    `;
+  }
+  function render2RReveal(app, playerList) {
+    const maxNum = Math.max(21, playerList.length);
+    const revealed = stateData.r2RevealedNums || {};
+    const map = {};
+    playerList.forEach(p => {
+      const n = p.r2Main?.num;
+      if (n) {
+        if (!map[n]) map[n] = [];
+        map[n].push(p.name);
+      }
+    });
+    let cells = "";
+    for (let i = 1; i <= maxNum; i++) {
+      const names = map[i] || [];
+      if (names.length === 0) {
+        cells += `<div class="p-2 rounded-xl border border-slate-900 bg-slate-950/60 text-center opacity-25">
+          <div class="font-bold text-sm text-slate-600">${i}</div>
+          <div class="text-[10px] text-slate-700">0명</div>
+        </div>`;
+      } else if (!revealed[i]) {
+        cells += `<div class="p-2 rounded-xl border-2 border-amber-500/60 bg-slate-900 text-center animate-pulse">
+          <div class="font-black text-base text-amber-300">${i}</div>
+          <div class="text-[11px] font-bold text-slate-400">?</div>
+        </div>`;
+      } else if (names.length === 1) {
+        cells += `<div class="p-2 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 text-center">
+          <div class="font-black text-sm text-emerald-300">${i}</div>
+          <div class="text-[11px] font-extrabold text-white truncate">${names[0]}</div>
+        </div>`;
+      } else {
+        cells += `<div class="p-2 rounded-xl border border-rose-500 bg-rose-500/20 text-center">
+          <div class="font-black text-sm text-rose-300">${i} (${names.length})</div>
+          <div class="text-[10px] text-rose-200 truncate">${names.join(',')}</div>
+        </div>`;
+      }
+    }
+    app.innerHTML = `
+      <div class="mt-2">
+        <h2 class="text-lg font-black text-center">2R 숫자판 실시간 오픈</h2>
+        <p class="text-xs text-center text-slate-400 mt-1">어두운 칸은 0명 선택 숫자입니다. 진행자가 남은 숫자를 하나씩 공개합니다!</p>
+        <div class="grid grid-cols-4 gap-2 mt-4">${cells}</div>
+      </div>
+    `;
+  }
+  function render2RSummary(app, me, playerList) {
+    const survivors = playerList
+      .filter(p => p.r2Main?.status === "SURVIVED")
+      .sort((a, b) => b.r2Main.num - a.r2Main.num);
+    const earned = me.r2Main?.earned ?? 1;
+    app.innerHTML = `
+      <div class="mt-2 space-y-4">
+        <div class="bg-amber-500/15 border border-amber-500/40 rounded-2xl p-4 text-center">
+          <div class="text-xs text-amber-200">${me.name}님 2R 획득 보상</div>
+          <div class="text-2xl font-black text-amber-400 mt-1">+${earned}공</div>
+          <div class="text-xs text-slate-300 mt-1">${me.r2Main?.rankLabel || '중복/미제출 참가상'}</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="text-sm font-extrabold text-emerald-400 mb-2">🏆 단독 생존자 명단 (큰 숫자 순)</h3>
+          ${survivors.length === 0 ? '<p class="text-xs text-slate-400">단독 생존자가 없습니다.</p>' : `
+            <div class="space-y-1.5 text-xs">
+              ${survivors.map(s => `
+                <div class="flex justify-between items-center py-2 px-3 rounded-xl bg-slate-950">
+                  <span><b class="text-emerald-300">[${s.r2Main.num}번]</b> ${s.name} <span class="text-slate-400">(${s.r2Main.rankLabel})</span></span>
+                  <span class="font-extrabold text-amber-300">+${s.r2Main.earned}공</span>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // --- 3R: 멈출까, 한 번 더? ---
+  function pick3RBox(boxIdx, isTest) {
+    const path = isTest ? "r3Test" : "r3Main";
+    const me = playersData[myId];
+    const cur = me[path] || { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 };
+    if (cur.status !== "PLAYING") return;
+    const nextStage = cur.stage + 1;
+    const maxStage = isTest ? 2 : 3;
+    if (nextStage > maxStage) return;
+
+    const boxes = r3BoxesData[myId]?.[`stage${nextStage}`] || [1, 1, 2, 2, -1];
+    const val = boxes[boxIdx];
+
+    if (val === -1) {
+      triggerImpact(false);
+      const finalEarned = isTest ? 0 : (cur.doubleChance ? 0 : 1);
+      db.ref(`players/${myId}/${path}`).set({
+        stage: nextStage,
+        acc: 0,
+        doubleChance: !!cur.doubleChance,
+        status: "BOMBED",
+        earned: finalEarned
+      });
+    } else {
+      playTone(660, 0.14);
+      let newAcc = cur.acc + val;
+      if (!isTest && nextStage === 3 && cur.doubleChance) {
+        newAcc = newAcc * 2;
+      }
+      const isFinished = nextStage === maxStage;
+      db.ref(`players/${myId}/${path}`).set({
+        stage: nextStage,
+        acc: newAcc,
+        doubleChance: !!cur.doubleChance,
+        status: isFinished ? "STOPPED" : "PLAYING",
+        earned: isTest ? 0 : newAcc
+      });
+    }
+  }
+
+  function stop3RGame(isTest) {
+    const path = isTest ? "r3Test" : "r3Main";
+    const cur = playersData[myId][path];
+    if (!cur || cur.status !== "PLAYING" || cur.stage === 0) return;
+    playTone(520, 0.15);
+    db.ref(`players/${myId}/${path}`).update({
+      status: "STOPPED",
+      earned: isTest ? 0 : cur.acc
+    });
+  }
+
+  function toggle3RDouble() {
+    const cur = playersData[myId].r3Main;
+    if (!cur || cur.stage !== 2 || cur.status !== "PLAYING") return;
+    playTone(740, 0.12);
+    db.ref(`players/${myId}/r3Main/doubleChance`).set(!cur.doubleChance);
+  }
+
+  function render3RPlay(app, me, isTest) {
+    const path = isTest ? "r3Test" : "r3Main";
+    const cur = me[path] || { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0 };
+    const nextStage = cur.stage + 1;
+    const stageDesc = isTest
+      ? (nextStage === 1 ? "연습 1단계: 100% 성공 (+1공×3, +2공×2)" : "연습 2단계: 생존 80% (폭탄 1개)")
+      : (nextStage === 1 ? "1단계 [안전]: +1공(3개), +2공(2개)"
+        : nextStage === 2 ? "2단계 [갈림길]: +1공(2개), +2공(2개), 💥폭탄(1개)"
+        : "3단계 [승부처]: +2공(1개), +3공(1개), 💥폭탄(3개)");
+
+    if (cur.status !== "PLAYING") {
+      app.innerHTML = `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
+          <div class="text-4xl mb-2">${cur.status === 'BOMBED' ? '💥' : '🎉'}</div>
+          <h2 class="text-xl font-black">${cur.status === 'BOMBED' ? '폭탄 초기화!' : '도전 종료 및 확정!'}</h2>
+          <p class="text-sm text-slate-400 mt-2">
+            ${isTest ? '연습 게임이 끝났습니다. 본게임 시작을 기다려 주세요.'
+              : `최종 획득 보상: <b class="text-amber-400 text-lg">+${cur.earned}공</b>`}
+          </p>
+        </div>
+      `;
+      return;
+    }
+
+    app.innerHTML = `
+      <div class="mt-2">
+        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full ${isTest ? 'bg-indigo-500/20 text-indigo-300' : 'bg-amber-500/20 text-amber-300'}">
+          ${isTest ? '3R 연습 (최대 2단계 · 공 미지급)' : '3R 본게임 (최대 3단계)'}
+        </span>
+        <div class="flex justify-between items-center mt-3 bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+          <div>
+            <div class="text-xs text-slate-400">현재 확보 공</div>
+            <div class="text-2xl font-black text-amber-400">+${cur.acc}공</div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs text-slate-400">다음 도전</div>
+            <div class="text-sm font-extrabold text-white">${nextStage}단계 상자 선택</div>
+          </div>
+        </div>
+
+        <p class="text-xs text-center text-slate-300 mt-3 font-medium">${stageDesc}</p>
+
+        ${(!isTest && cur.stage === 2) ? `
+          <div class="mt-3 p-3.5 rounded-2xl border ${cur.doubleChance ? 'border-rose-500 bg-rose-950/40' : 'border-slate-800 bg-slate-900'} flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-extrabold text-rose-300">⚡ 3단계 더블 찬스 스위치</div>
+              <div class="text-[11px] text-slate-400">성공 시 <b>누적 공 2배</b> / 폭탄 시 <b>0공</b></div>
+            </div>
+            <button onclick="toggle3RDouble()" class="shrink-0 px-3.5 py-2 rounded-xl text-xs font-black ${cur.doubleChance ? 'bg-rose-500 text-white' : 'bg-slate-800 text-slate-300'}">
+              ${cur.doubleChance ? 'ON (2배 승부)' : 'OFF'}
+            </button>
+          </div>
+        ` : ''}
+
+        <div class="grid grid-cols-5 gap-2 mt-4">
+          ${[0,1,2,3,4].map(i => `
+            <button onclick="pick3RBox(${i}, ${isTest})" class="aspect-square rounded-2xl bg-gradient-to-b from-amber-500/20 to-slate-900 border-2 border-amber-500/50 hover:border-amber-300 active:scale-95 flex flex-col items-center justify-center">
+              <span class="text-2xl">🎁</span>
+              <span class="text-[11px] font-bold text-amber-200 mt-1">${i+1}번</span>
+            </button>
+          `).join("")}
+        </div>
+
+        ${cur.stage >= 1 ? `
+          <button onclick="stop3RGame(${isTest})" class="w-full mt-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-sm text-white shadow-lg">
+            🛑 여기서 멈추고 +${cur.acc}공 확정하기
+          </button>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function render3RTestResult(app, me) {
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
+        <h2 class="text-xl font-black">3R 연습 종료</h2>
+        <p class="text-sm text-slate-400 mt-2">연습 결과: ${me.r3Test?.status === 'BOMBED' ? '폭탄 경험 완료!' : `+${me.r3Test?.acc || 0}공 도달`}<br/>잠시 후 실제 보너스 공이 걸린 3R 본게임이 시작됩니다!</p>
+      </div>
+    `;
+  }
+  function render3RResult(app, me) {
+    const earned = me.r3Main?.earned ?? 0;
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
+        <span class="text-xs text-amber-300 font-bold">3R 본게임 정산 완료</span>
+        <h2 class="text-2xl font-black text-amber-400 mt-2">+${earned}공 획득!</h2>
+        <p class="text-sm text-slate-300 mt-3">현재 총 보너스 공: <b class="text-white text-lg">${me.bonusBalls}개</b><br/><span class="text-xs text-slate-400">잠시 후 경품 배팅이 시작됩니다.</span></p>
+      </div>
+    `;
+  }
+
+  // --- BETTING ---
+  function changeBet(prizeId, delta) {
+    const me = playersData[myId];
+    const maxBonus = me.bonusBalls ?? 2;
+    const currentUsed = Object.values(localBets).reduce((a, b) => a + b, 0);
+    const curVal = localBets[prizeId] || 0;
+    if (delta > 0 && currentUsed >= maxBonus) {
+      showToast("보유한 보너스 공을 모두 배팅했습니다.", "error");
+      return;
+    }
+    if (delta < 0 && curVal <= 0) return;
+
+    localBets[prizeId] = curVal + delta;
+    playTone(delta > 0 ? 620 : 420, 0.07);
+    render();
+
+    clearTimeout(betSyncTimer);
+    betSyncTimer = setTimeout(() => {
+      db.ref(`bets/${myId}`).set(localBets);
+      betSyncTimer = null;
+    }, 300);
+  }
+
+  function renderBetting(app, me, playerList) {
+    const maxBonus = me.bonusBalls ?? 2;
+    const used = Object.values(localBets).reduce((a, b) => a + b, 0);
+    const remain = maxBonus - used;
+    const totalN = playerList.length;
+    const activePrizes = getActivePrizes().filter(p => p.qty > 0);
+
+    const poolTotals = {};
+    activePrizes.forEach(pr => {
+      let sum = totalN;
+      playerList.forEach(pl => {
+        if (pl.id === myId) sum += (localBets[pr.id] || 0);
+        else sum += (betsData[pl.id]?.[pr.id] || 0);
+      });
+      poolTotals[pr.id] = sum;
+    });
+
+    app.innerHTML = `
+      <div class="mt-1">
+        <div class="sticky top-14 z-20 bg-slate-950/95 py-2.5 border-b border-slate-800 flex justify-between items-center">
+          <div>
+            <div class="text-[11px] text-slate-400">배팅 가능한 남은 보너스 공</div>
+            <div class="text-lg font-black ${remain > 0 ? 'text-amber-400' : 'text-emerald-400'}">${remain}개 남음 <span class="text-xs font-normal text-slate-400">(총 ${maxBonus}개)</span></div>
+          </div>
+          <span class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-bold">
+            ${stateData.blindMode ? '🙈 블라인드 진행 중' : '📊 실시간 공 공개'}
+          </span>
+        </div>
+
+        <div class="space-y-2.5 mt-3">
+          ${activePrizes.map(pr => {
+            const myAdd = localBets[pr.id] || 0;
+            const myTotal = 1 + myAdd;
+            const pool = poolTotals[pr.id];
+            return `
+              <div class="p-3.5 rounded-2xl bg-slate-900 border ${myAdd > 0 ? 'border-amber-500/60' : 'border-slate-800'}">
+                <div class="flex justify-between items-start gap-2">
+                  <div>
+                    <span class="text-xs font-extrabold text-amber-400">${pr.rank}등</span>
+                    <span class="text-[11px] text-slate-400 ml-1">(${pr.qty}개)</span>
+                    <div class="text-sm font-bold text-white leading-snug">${pr.name}</div>
+                  </div>
+                  <div class="text-right text-xs shrink-0">
+                    <span class="text-slate-400">함 총 공:</span>
+                    <b class="text-cyan-300">${stateData.blindMode ? '???' : pool + '공'}</b>
+                  </div>
+                </div>
+                <div class="flex justify-between items-center mt-2.5 pt-2 border-t border-slate-800/80">
+                  <div class="text-xs text-slate-300">내 공: <b>기본 1</b> + <b class="text-amber-300">추가 ${myAdd}</b> = <b class="text-white">총 ${myTotal}공</b></div>
+                  <div class="flex items-center gap-2">
+                    <button onclick="changeBet('${pr.id}', -1)" class="w-9 h-9 rounded-xl bg-slate-800 active:scale-95 font-black text-base">-</button>
+                    <span class="w-5 text-center font-extrabold text-sm">${myAdd}</span>
+                    <button onclick="changeBet('${pr.id}', 1)" class="w-9 h-9 rounded-xl bg-amber-500 active:scale-95 text-slate-950 font-black text-base">+</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // --- REVEAL (8단계 역순 공개) ---
+  function renderReveal(app, me, playerList) {
+    const activePrizes = getActivePrizes();
+    const revealOrder = [...activePrizes].reverse(); // 10등 -> 1등
+    const idx = stateData.revealIndex || 0;
+    const phase = stateData.revealPhase || "WAIT";
+    const effectKey = `${idx}_${phase}`;
+
+    if (effectKey !== lastEffectKey && phase !== "WAIT") {
+      lastEffectKey = effectKey;
+      const curPrize = revealOrder[idx];
+      const winners = resultsData[curPrize?.id] || [];
+      const iWon = winners.some(w => w.playerId === myId);
+      setTimeout(() => triggerImpact(phase === "OPEN" && iWon), 80);
+    }
+
+    // 현재 공개된 단계까지만 내 당첨 여부 확인 (스포일러 차단)
+    let myWonPrize = null;
+    for (let i = 0; i <= idx; i++) {
+      if (i === idx && phase !== "OPEN") continue;
+      const pr = revealOrder[i];
+      if (!pr) continue;
+      const wList = resultsData[pr.id] || [];
+      if (wList.some(w => w.playerId === myId)) {
+        myWonPrize = pr;
+        break;
+      }
+    }
+
+    // 8단계 (idx === 7): TOP 3 포디움 피날레
+    if (idx === 7) {
+      const w1 = (resultsData["prize_01"] || [])[0];
+      const w2 = (resultsData["prize_02"] || [])[0];
+      const w3 = (resultsData["prize_03"] || [])[0];
+      const finalists = [w1, w2, w3].filter(Boolean);
+
+      if (phase === "WAIT") {
+        app.innerHTML = `
+          <div class="mt-4 bg-slate-900 border border-amber-500/40 rounded-2xl p-6 text-center">
+            <span class="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300">👑 GRAND FINALE</span>
+            <h2 class="text-xl font-black mt-2">TOP 3 최종 결정전</h2>
+            <div class="mt-4 space-y-2">
+              ${finalists.map(f => `<div class="py-2.5 px-4 rounded-xl bg-slate-950 font-extrabold text-base text-white">${f.name}</div>`).join("")}
+            </div>
+            <p class="text-xs text-slate-400 mt-4 animate-pulse">진행자가 곧 최후의 3인 배팅 현황을 공개합니다...</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === "HINT") {
+        // 8-1단계: 최후의 3인 배팅 현황 선공개
+        app.innerHTML = `
+          <div class="mt-2 space-y-4">
+            <div class="text-center">
+              <span class="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300">👑 최후의 3인 배팅 비교표</span>
+              <h2 class="text-xl font-black mt-2">누가 어디에 공을 넣었을까?</h2>
+              <p class="text-xs text-slate-400 mt-1">세 분은 최소 3등 이상 확정! 각자 1·2·3등에 투입한 총 공 개수입니다.</p>
+            </div>
+            <div class="space-y-2.5">
+              ${finalists.map(f => {
+                const b1 = 1 + (betsData[f.playerId]?.["prize_01"] || 0);
+                const b2 = 1 + (betsData[f.playerId]?.["prize_02"] || 0);
+                const b3 = 1 + (betsData[f.playerId]?.["prize_03"] || 0);
+                return `
+                  <div class="p-4 rounded-2xl bg-slate-900 border border-amber-500/40">
+                    <div class="text-base font-black text-white mb-2">${f.name}</div>
+                    <div class="grid grid-cols-3 gap-2 text-center text-xs">
+                      <div class="p-2.5 rounded-xl bg-slate-950"><div class="text-slate-400 text-[11px]">1등 버즈4</div><div class="font-black text-amber-400 text-sm mt-0.5">${b1}공</div></div>
+                      <div class="p-2.5 rounded-xl bg-slate-950"><div class="text-slate-400 text-[11px]">2등 코닥</div><div class="font-black text-cyan-300 text-sm mt-0.5">${b2}공</div></div>
+                      <div class="p-2.5 rounded-xl bg-slate-950"><div class="text-slate-400 text-[11px]">3등 JBL</div><div class="font-black text-emerald-300 text-sm mt-0.5">${b3}공</div></div>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === "OPEN") {
+        // 8-2단계: TOP 3 포디움 최종 오픈
+        const podiumOrder = [
+          { rank: 1, prize: activePrizes[0], win: w1 },
+          { rank: 2, prize: activePrizes[1], win: w2 },
+          { rank: 3, prize: activePrizes[2], win: w3 }
+        ].filter(item => item.win);
+
+        app.innerHTML = `
+          <div class="mt-2 space-y-4">
+            <div class="text-center">
+              <span class="text-xs font-black px-3 py-1 rounded-full bg-amber-400 text-slate-950">🏆 GRAND FINALE</span>
+              <h2 class="text-2xl font-black mt-2">TOP 3 최종 시상대</h2>
+            </div>
+
+            ${podiumOrder.map(item => {
+              const w = item.win;
+              const isMe = w.playerId === myId;
+              return `
+                <div class="p-5 rounded-2xl border-2 ${isMe ? 'gold-win border-white shadow-xl' : 'bg-slate-900 border-amber-500/50'}">
+                  <div class="flex justify-between items-center gap-2">
+                    <span class="text-xs font-black px-2.5 py-1 rounded-full ${isMe ? 'bg-slate-950 text-amber-300' : 'bg-amber-500/20 text-amber-300'}">${item.rank}등 · ${item.prize.name}</span>
+                    <span class="text-xs font-bold shrink-0 ${isMe ? 'text-slate-900' : 'text-slate-400'}">투입 ${w.totalBalls}공</span>
+                  </div>
+                  <div class="text-2xl font-black mt-2">${w.name} ${isMe ? '🎉' : ''}</div>
+                  <div class="mt-2 inline-block text-xs font-extrabold px-3 py-1 rounded-lg ${isMe ? 'bg-slate-950/85 text-amber-300' : 'bg-slate-950 text-cyan-300'}">
+                    ${w.badge || '🎯 확률 적중'}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+
+            <div class="p-4 rounded-2xl bg-slate-900 border border-slate-700 text-center text-xs text-slate-300 leading-relaxed">
+              🤝 <b>공식 안내:</b> 모든 추첨이 완료되었습니다! 수령 후 현장에서 <b>1:1 자율 맞교환</b>이 가능합니다.
+            </div>
+          </div>
+        `;
+        return;
+      }
+    }
+
+    // 1~7단계 (idx 0..6): 10등 -> 4등 순차 공개
+    const curPrize = revealOrder[idx];
+    const winners = resultsData[curPrize.id] || [];
+    const sortedHintBalls = winners.map(w => w.totalBalls).sort((a, b) => a - b);
+
+    // 4등 오픈 직후 최후의 3인 계산
+    const finalThree = [
+      (resultsData["prize_01"] || [])[0],
+      (resultsData["prize_02"] || [])[0],
+      (resultsData["prize_03"] || [])[0]
+    ].filter(Boolean);
+
+    app.innerHTML = `
+      <div class="mt-3 space-y-4">
+        ${myWonPrize ? `
+          <div class="gold-win p-4 rounded-2xl text-center shadow-lg">
+            <div class="text-xs font-black uppercase">🎊 축하합니다! 당첨 확정 🎊</div>
+            <div class="text-lg font-black mt-0.5">${myWonPrize.rank}등 · ${myWonPrize.name}</div>
+          </div>
+        ` : ''}
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center">
+          <span class="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300">${curPrize.rank}등 경품 (${curPrize.qty}명)</span>
+          <h2 class="text-xl font-black mt-2">${curPrize.name}</h2>
+
+          ${winners.length === 0 ? `
+            <div class="mt-5 p-4 rounded-xl bg-slate-950 text-xs text-slate-400">
+              금일 참석 인원 기준 상위 경품으로 모두 배정되어 건너뜁니다.
+            </div>
+          ` : phase === "WAIT" ? `
+            <div class="mt-6 py-8 text-slate-400 text-sm animate-pulse">진행자가 곧 힌트를 공개합니다...</div>
+          ` : phase === "HINT" ? `
+            <div class="mt-5 p-5 rounded-2xl bg-slate-950 border border-cyan-500/40">
+              <div class="text-xs font-bold text-cyan-300">🔍 당첨자 투입 공 개수 힌트 (오름차순)</div>
+              <div class="text-2xl font-black text-white mt-2">
+                ${sortedHintBalls.map(b => `${b}공`).join("  /  ")}
+              </div>
+              <p class="text-xs text-slate-400 mt-2">과연 누구의 공이 뽑혔을까요?</p>
+            </div>
+          ` : `
+            <div class="mt-5 space-y-2.5">
+              ${winners.map(w => `
+                <div class="p-4 rounded-2xl border-2 ${w.playerId === myId ? 'gold-win border-white' : 'bg-slate-950 border-amber-500/50'} flex justify-between items-center">
+                  <span class="text-lg font-black">${w.name} ${w.playerId === myId ? '🎉' : ''}</span>
+                  <span class="text-xs font-bold px-2.5 py-1 rounded-lg ${w.playerId === myId ? 'bg-slate-950 text-amber-300' : 'bg-slate-900 text-amber-300'}">총 ${w.totalBalls}공 투입</span>
+                </div>
+              `).join("")}
+            </div>
+
+            ${(idx === 6 && finalThree.length > 0) ? `
+              <div class="mt-5 p-4 rounded-2xl bg-amber-500/15 border border-amber-400/50">
+                <div class="text-xs font-extrabold text-amber-300">👑 TOP 3 진출! 최후의 3인 확정</div>
+                <div class="flex justify-center gap-2 mt-2 flex-wrap">
+                  ${finalThree.map(f => `<span class="px-3 py-1 rounded-full bg-slate-950 text-white font-black text-sm border border-amber-500/40">${f.name}</span>`).join("")}
+                </div>
+              </div>
+            ` : ''}
+          `}
+        </div>
+      </div>
+    `;
+  }
+</script>
+</body>
+</html>
