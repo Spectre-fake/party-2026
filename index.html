@@ -39,6 +39,539 @@
 
 <script>
   // =========================================================================
+  // 1. Firebase 실시간 데이터베이스 연결 설정 및 기본 상수
+  // =========================================================================
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyBWFtmu_S2g5vD4u5FlMkktDpOyRhAdKSU",
+    authDomain: "ss-core-2026-year-end.firebaseapp.com",
+    databaseURL: "https://ss-core-2026-year-end-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "ss-core-2026-year-end",
+    storageBucket: "ss-core-2026-year-end.firebasestorage.app",
+    messagingSenderId: "1050627101421",
+    appId: "1:1050627101421:web:832ec5b44eb95602cbb2e4"
+  };
+
+  const DEFAULT_PRIZES = [
+    { id: "prize_01", rank: 1, name: "갤럭시 버즈4 프로", defaultQty: 1 },
+    { id: "prize_02", rank: 2, name: "코닥 사진 인화기 Mini 3 Retro", defaultQty: 1 },
+    { id: "prize_03", rank: 3, name: "JBL FLIP 7 블루투스 스피커", defaultQty: 1 },
+    { id: "prize_04", rank: 4, name: "AULA F108 독거미 키보드", defaultQty: 1 },
+    { id: "prize_05", rank: 5, name: "에르메스 2종 바디로션 세트", defaultQty: 2 },
+    { id: "prize_06", rank: 6, name: "바나나맛 우유 도자기 식기세트", defaultQty: 3 },
+    { id: "prize_07", rank: 7, name: "스탠리 퀜처 텀블러 887ml", defaultQty: 3 },
+    { id: "prize_08", rank: 8, name: "루치펠로 치약 & 마우스워시 6종", defaultQty: 3 },
+    { id: "prize_09", rank: 9, name: "탬버린즈 핸드크림 & 립밤 세트", defaultQty: 3 },
+    { id: "prize_10", rank: 10, name: "삼성 맥세이프 보조배터리", defaultQty: 3 }
+  ];
+
+  const DEFAULT_R1_IMAGES = {
+    testA: "",
+    testB: "",
+    mainA: "",
+    mainB: ""
+  };
+
+  firebase.initializeApp(FIREBASE_CONFIG);
+  const db = firebase.database();
+
+  // =========================================================================
+  // 2. 카카오톡 인앱 브라우저 감지 및 외부 브라우저 탈출 처리
+  // =========================================================================
+  const ua = navigator.userAgent || "";
+  const isKakao = /KAKAOTALK/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+  // 안드로이드 카카오톡 인앱 브라우저 -> Chrome 자동 탈출
+  if (isKakao && isAndroid) {
+    const cleanUrl = location.href.replace(/^https?:\/\//i, "");
+    location.href = `intent://${cleanUrl}#Intent;scheme=https;package=com.android.chrome;end`;
+  }
+
+  // =========================================================================
+  // 3. 전역 상태 및 사운드/진동 효과 엔진 (iOS Web Audio 잠금 해제 호환)
+  // =========================================================================
+  let myId = localStorage.getItem("party_player_id") || null;
+  let stateData = {
+    currentStep: "LOBBY",
+    blindMode: false,
+    r2EmptyCleared: false,
+    r2RevealedNums: {},
+    revealIndex: 0,
+    revealPhase: "WAIT"
+  };
+  let playersData = {};
+  let betsData = {};
+  let resultsData = {};
+  let r3BoxesData = {};
+  let prizeConfigData = {};
+  let gameConfigData = { r1Images: { ...DEFAULT_R1_IMAGES } };
+
+  let localBets = {};
+  let betSyncTimer = null;
+  let r1Choice = null;
+  let r1Conf = false;
+
+  let audioCtx = null;
+  let soundEnabled = true;
+  let lastEffectKey = "";
+
+  function getActivePrizes() {
+    return DEFAULT_PRIZES.map(p => ({
+      ...p,
+      qty: prizeConfigData[p.id] !== undefined ? Number(prizeConfigData[p.id]) : p.defaultQty
+    }));
+  }
+
+  function getR1Images() {
+    return {
+      ...DEFAULT_R1_IMAGES,
+      ...(gameConfigData?.r1Images || {})
+    };
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function unlockAudio() {
+    try {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) audioCtx = new AudioContext();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      if (audioCtx) {
+        const buf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(audioCtx.destination);
+        src.start(0);
+      }
+    } catch (e) {}
+  }
+
+  // 최초 터치 시 iOS Web Audio 자동 잠금 해제
+  window.addEventListener("touchstart", unlockAudio, { once: true, passive: true });
+  window.addEventListener("click", unlockAudio, { once: true });
+
+  function playTone(freq = 520, duration = 0.14, type = "triangle", gainVal = 0.18) {
+    if (!soundEnabled) return;
+    unlockAudio();
+    if (!audioCtx) return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch (e) {}
+  }
+
+  // 효과음 + 진동 + 화면 흔들림 ("win" | "bomb" | "hint")
+  function triggerImpact(mode = "hint") {
+    const app = document.getElementById("app");
+    if (app) {
+      app.classList.remove("animate-shake");
+      void app.offsetWidth;
+      app.classList.add("animate-shake");
+    }
+
+    if (mode === "bomb") {
+      if (navigator.vibrate) navigator.vibrate([120, 40, 120, 40, 220]);
+      playTone(150, 0.22, "sawtooth", 0.24);
+      setTimeout(() => playTone(95, 0.32, "sawtooth", 0.26), 110);
+      return;
+    }
+
+    if (mode === "win" || mode === true) {
+      if (navigator.vibrate) navigator.vibrate([120, 60, 200]);
+      playTone(523.25, 0.12);
+      setTimeout(() => playTone(659.25, 0.12), 110);
+      setTimeout(() => playTone(783.99, 0.28), 220);
+      return;
+    }
+
+    if (navigator.vibrate) navigator.vibrate([70]);
+    playTone(440, 0.12);
+  }
+
+  // 토스트 알림 (alert/confirm/prompt 미사용)
+  function showToast(msg, type = "info") {
+    const box = document.getElementById("toastContainer");
+    if (!box) return;
+    const el = document.createElement("div");
+    const color = type === "error"
+      ? "bg-rose-600 text-white"
+      : "bg-slate-800 text-amber-300 border border-amber-500/40";
+    el.className = `px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg transition-opacity duration-300 ${color}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      setTimeout(() => el.remove(), 300);
+    }, 2200);
+  }
+
+  // 커스텀 확인 모달
+  let pendingConfirmAction = null;
+  function openConfirmModal(title, bodyHtml, onConfirm) {
+    document.getElementById("modalTitle").textContent = title;
+    document.getElementById("modalBody").innerHTML = bodyHtml;
+    pendingConfirmAction = onConfirm;
+    document.getElementById("customModal").classList.remove("hidden");
+  }
+  function closeModal() {
+    document.getElementById("customModal").classList.add("hidden");
+    pendingConfirmAction = null;
+  }
+  function handleModalConfirm() {
+    if (typeof pendingConfirmAction === "function") pendingConfirmAction();
+    closeModal();
+  }
+</script>
+
+<!-- iOS 카카오톡 인앱 브라우저 상단 고정 경고 배너 -->
+<div id="kakaoIosBanner" class="hidden sticky top-0 z-50 bg-rose-600 text-white px-4 py-3 text-xs leading-relaxed border-b border-rose-400 shadow-lg">
+  <div class="max-w-md mx-auto flex items-center justify-between gap-2">
+    <div>
+      <p class="font-extrabold">⚠️ 카카오톡 브라우저로 접속하셨습니다!</p>
+      <p class="mt-0.5 text-rose-100">우측 하단 <b>[⋮]</b> 또는 공유 버튼 → <b>[Safari로 열기]</b>를 눌러야 소리와 게임 기록이 유지됩니다.</p>
+    </div>
+    <button onclick="copyCurrentUrl()" class="shrink-0 px-3 py-2 rounded-lg bg-white text-rose-700 font-extrabold text-[11px] active:scale-95">
+      주소 복사
+    </button>
+  </div>
+</div>
+
+<!-- 상단 고정 상태 바 -->
+<header id="topBar" class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between hidden">
+  <div class="flex items-center gap-2 min-w-0">
+    <span id="headerName" class="font-extrabold text-amber-400 text-base truncate"></span>
+    <span id="headerStepBadge" class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold">대기</span>
+  </div>
+  <div class="flex items-center gap-2 shrink-0">
+    <button onclick="toggleSound()" id="soundBtn" class="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 font-bold active:scale-95">🔊 소리 ON</button>
+    <div class="bg-amber-500/20 border border-amber-500/40 px-3 py-1 rounded-full text-xs font-bold text-amber-300">
+      보너스 공 <span id="headerBalls" class="text-sm text-white font-black">2</span>개
+    </div>
+  </div>
+</header>
+
+<!-- 메인 콘텐츠 컨테이너 -->
+<main id="app" class="flex-1 w-full max-w-md mx-auto p-4 pb-24"></main>
+
+<!-- 토스트 알림 컨테이너 -->
+<div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
+
+<!-- 커스텀 확인 모달 -->
+<div id="customModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl">
+    <h3 id="modalTitle" class="text-base font-extrabold text-white"></h3>
+    <div id="modalBody" class="text-xs text-slate-300 mt-2 leading-relaxed"></div>
+    <div class="grid grid-cols-2 gap-2 mt-5">
+      <button onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs">취소</button>
+      <button onclick="handleModalConfirm()" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-xs">확인</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  if (isKakao && isIOS) {
+    document.getElementById("kakaoIosBanner").classList.remove("hidden");
+  }
+
+  function copyCurrentUrl() {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = location.href;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (ok) {
+        showToast("주소가 복사되었습니다. Safari에 붙여넣으세요!");
+        return;
+      }
+    } catch (e) {}
+    showToast("주소창의 URL을 길게 눌러 복사해 주세요.", "error");
+  }
+
+  function toggleSound() {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) {
+      unlockAudio();
+      playTone(620, 0.1);
+    }
+    document.getElementById("soundBtn").textContent = soundEnabled ? "🔊 소리 ON" : "🔇 소리 OFF";
+  }
+
+  // =========================================================================
+  // 4. Firebase 실시간 구독 리스너
+  // =========================================================================
+  db.ref("state").on("value", snap => {
+    stateData = { ...stateData, ...(snap.val() || {}) };
+    render();
+  });
+
+  db.ref("prizeConfig").on("value", snap => {
+    prizeConfigData = snap.val() || {};
+    if (stateData.currentStep === "BETTING" || stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("gameConfig").on("value", snap => {
+    gameConfigData = snap.val() || { r1Images: { ...DEFAULT_R1_IMAGES } };
+    if (stateData.currentStep === "1R_TEST" || stateData.currentStep === "1R_MAIN") render();
+  });
+
+  db.ref("players").on("value", snap => {
+    playersData = snap.val() || {};
+    if (myId && (!playersData[myId] || !playersData[myId].claimed)) {
+      localStorage.removeItem("party_player_id");
+      myId = null;
+      localBets = {};
+      r1Choice = null;
+      r1Conf = false;
+    } else if (myId && playersData[myId]) {
+      const me = playersData[myId];
+      if (!me.r1Main) {
+        r1Choice = null;
+        r1Conf = false;
+      } else {
+        r1Choice = me.r1Main.choice || null;
+        r1Conf = !!me.r1Main.confident;
+      }
+    }
+    render();
+  });
+
+  db.ref("bets").on("value", snap => {
+    betsData = snap.val() || {};
+    if (myId && !betSyncTimer) {
+      localBets = betsData[myId] ? { ...betsData[myId] } : {};
+    }
+    if (stateData.currentStep === "BETTING" || stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("results").on("value", snap => {
+    resultsData = snap.val() || {};
+    if (stateData.currentStep === "REVEAL") render();
+  });
+
+  db.ref("r3Boxes").on("value", snap => {
+    r3BoxesData = snap.val() || {};
+    if (stateData.currentStep === "3R_TEST" || stateData.currentStep === "3R_MAIN") render();
+  });
+
+  // =========================================================================
+  // 5. 이름 선택 및 세션 잠금
+  // =========================================================================
+  function claimPlayer(pid) {
+    const p = playersData[pid];
+    if (!p || p.claimed) return;
+    openConfirmModal(
+      "본인 이름 확인",
+      `<span class="text-amber-400 font-extrabold text-sm">"${escapeHtml(p.name)}"</span> 님이 맞습니까?<br/>확인 후에는 진행자만 잠금을 해제할 수 있습니다.`,
+      () => {
+        unlockAudio();
+        playTone(600, 0.14);
+        myId = pid;
+        localStorage.setItem("party_player_id", pid);
+        db.ref(`players/${pid}/claimed`).set(true);
+        showToast(`${p.name}님 환영합니다! 보너스 공 +2개 지급`);
+        render();
+      }
+    );
+  }
+
+  // =========================================================================
+  // 6. 공통: 전체 보유 공 순위표 (1R/2R/3R 각 라운드 최종 정산표용)
+  // =========================================================================
+  function renderLeaderboardSection(playerList, roundTitle) {
+    const sorted = [...playerList].sort((a, b) => {
+      const diff = (b.bonusBalls ?? 2) - (a.bonusBalls ?? 2);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name, "ko");
+    });
+
+    let lastScore = null;
+    let lastRank = 0;
+
+    return `
+      <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl p-4">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-sm font-black text-emerald-300">📊 ${roundTitle} 전체 공 순위표 (1~${sorted.length}위)</h3>
+        </div>
+        <div class="space-y-1.5 text-xs">
+          ${sorted.map((p, idx) => {
+            const balls = p.bonusBalls ?? 2;
+            const rank = balls === lastScore ? lastRank : idx + 1;
+            lastScore = balls;
+            lastRank = rank;
+            const isMe = p.id === myId;
+            const isTop3 = rank <= 3;
+
+            const r1 = p.r1Main?.earned;
+            const r2 = p.r2Main?.earned;
+            const r3 = p.r3Main?.earned;
+            const detail = [
+              "기본2",
+              r1 !== undefined ? `1R+${r1}` : null,
+              r2 !== undefined ? `2R+${r2}` : null,
+              r3 !== undefined ? `3R+${r3}` : null
+            ].filter(Boolean).join(" · ");
+
+            return `
+              <div class="flex items-center justify-between px-3 py-2.5 rounded-xl border ${
+                isMe
+                  ? "bg-amber-500/20 border-2 border-amber-400"
+                  : rank === 1
+                    ? "bg-slate-950 border-amber-500/50"
+                    : "bg-slate-950 border-slate-800"
+              }">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-7 text-center font-black shrink-0 ${
+                    rank === 1 ? "text-amber-300 text-sm" : isTop3 ? "text-emerald-300" : "text-slate-400"
+                  }">${rank}위</span>
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-white flex items-center gap-1.5">
+                      <span>${escapeHtml(p.name)}</span>
+                      ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-black">나</span>' : ""}
+                    </div>
+                    <div class="text-[10px] text-slate-400">${detail}</div>
+                  </div>
+                </div>
+                <span class="shrink-0 font-black text-sm ${isMe || rank === 1 ? "text-amber-300" : "text-cyan-300"}">${balls}공</span>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // 7. 메인 화면 라우터 & 로비
+  // =========================================================================
+  function render() {
+    const app = document.getElementById("app");
+    const topBar = document.getElementById("topBar");
+    const playerList = Object.values(playersData);
+
+    // 미입장 시 로비 이름 선택 화면
+    if (!myId || !playersData[myId]) {
+      topBar.classList.add("hidden");
+      app.innerHTML = `
+        <div class="text-center py-5">
+          <p class="text-[11px] uppercase tracking-widest text-amber-400 font-bold">2026 Year-End Party</p>
+          <h1 class="text-2xl font-black mt-1">송년회 미니게임 & 경품 추첨</h1>
+          <p class="text-xs text-slate-400 mt-2">본인의 이름을 선택해 입장하세요.<br/>입장 즉시 <span class="text-amber-300 font-bold">기본 보너스 공 +2개</span>가 지급됩니다.</p>
+        </div>
+
+        <div class="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center gap-2 text-xs text-amber-200 font-semibold">
+          <span>🔇 매너모드(무음) 해제 및</span>
+          <span class="text-amber-400 font-extrabold">🔊 소리를 켜주세요!</span>
+        </div>
+
+        ${playerList.length === 0 ? `
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-slate-400 text-xs leading-relaxed">
+            진행자가 참가자 명단을 등록할 때까지 잠시 기다려 주세요...
+          </div>
+        ` : `
+          <div class="grid grid-cols-3 gap-2.5">
+            ${playerList.map(p => `
+              <button onclick="claimPlayer('${p.id}')" ${p.claimed ? "disabled" : ""}
+                class="py-3.5 px-2 rounded-xl font-extrabold text-sm border transition ${
+                  p.claimed
+                    ? "bg-slate-900/40 border-slate-800/60 text-slate-600 cursor-not-allowed line-through"
+                    : "bg-slate-900 border-slate-700 hover:border-amber-400 active:scale-95 text-white shadow"
+                }">
+                ${escapeHtml(p.name)}
+              </button>
+            `).join("")}
+          </div>
+        `}
+      `;
+      return;
+    }
+
+    const me = playersData[myId];
+    topBar.classList.remove("hidden");
+    document.getElementById("headerName").textContent = me.name;
+    document.getElementById("headerBalls").textContent = me.bonusBalls ?? 2;
+
+    const stepNames = {
+      LOBBY: "입장 대기",
+      "1R_TEST": "1R 연습", "1R_TEST_RESULT": "1R 연습 결과",
+      "1R_MAIN": "1R 본게임", "1R_RESULT": "1R 결과", "1R_SUMMARY": "1R 정산표",
+      "2R_TEST": "2R 연습", "2R_TEST_RESULT": "2R 연습 결과",
+      "2R_MAIN": "2R 본게임", "2R_REVEAL": "2R 숫자 공개", "2R_SUMMARY": "2R 정산표",
+      "3R_TEST": "3R 연습", "3R_TEST_RESULT": "3R 연습 결과",
+      "3R_MAIN": "3R 본게임", "3R_RESULT": "3R 결과", "3R_SUMMARY": "3R 정산표",
+      BETTING: "보너스 공 배팅",
+      REVEAL: "경품 추첨 공개"
+    };
+    const step = stateData.currentStep || "LOBBY";
+    document.getElementById("headerStepBadge").textContent = stepNames[step] || step;
+
+    if (step === "LOBBY") return renderLobby(app, me, playerList);
+    if (step === "1R_TEST") return render1RTest(app, me);
+    if (step === "1R_TEST_RESULT") return render1RTestResult(app, playerList);
+    if (step === "1R_MAIN") return render1RMain(app, me);
+    if (step === "1R_RESULT") return render1RResult(app, me, playerList);
+    if (step === "1R_SUMMARY") return renderRoundSummary(app, me, playerList, "1R", me.r1Main?.earned ?? 1);
+    if (step === "2R_TEST") return render2RTest(app, me, playerList.length);
+    if (step === "2R_TEST_RESULT") return render2RTestResult(app, playerList);
+    if (step === "2R_MAIN") return render2RMain(app, me, playerList.length);
+    if (step === "2R_REVEAL") return render2RReveal(app, playerList);
+    if (step === "2R_SUMMARY") return render2RSummary(app, me, playerList);
+    if (step === "3R_TEST") return render3RPlay(app, me, true);
+    if (step === "3R_TEST_RESULT") return render3RTestResult(app, me);
+    if (step === "3R_MAIN") return render3RPlay(app, me, false);
+    if (step === "3R_RESULT") return render3RResult(app, me);
+    if (step === "3R_SUMMARY") return renderRoundSummary(app, me, playerList, "3R", me.r3Main?.earned ?? 0);
+    if (step === "BETTING") return renderBetting(app, me, playerList);
+    if (step === "REVEAL") return renderReveal(app, me, playerList);
+  }
+
+  function renderLobby(app, me, playerList) {
+    const joined = playerList.filter(p => p.claimed).length;
+    app.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-3">
+        <div class="text-4xl mb-2">🥂</div>
+        <h2 class="text-xl font-black text-white">${escapeHtml(me.name)}님, 입장 완료!</h2>
+        <p class="text-xs text-slate-400 mt-1.5">현재 <span class="text-amber-400 font-extrabold">${joined} / ${playerList.length}명</span> 접속 완료</p>
+
+        <div class="mt-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 font-bold">
+          🔊 휴대폰 무음(매너모드)을 해제하고 볼륨을 켜두세요!
+        </div>
+
+        <div class="mt-4 p-4 rounded-xl bg-slate-950 border border-slate-800 text-left text-xs text-slate-300 space-y-2 leading-relaxed">
+          <p class="font-extrabold text-amber-300">📌 진행 규칙 요약</p>
+          <p>• 모든 경품함에 내 이름 공 <b>기본 1개</b>가 이미 고정되어 있습니다.</p>
+          <p>• 입장 보너스 <b>+2공</b>과 1~3R에서 획득한 공을 원하는 경품에 자유롭게 배팅합니다.</p>
+          <p>• 모든 라운드는 타이머 없이 진행자 구두 안내에 따라 수동 마감됩니다.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
   // 8. 1R 밸런스 게임 (세로 1열 16:9 이미지 + 중앙 VS 배지 + 하단 텍스트)
   // =========================================================================
   function build1RVsCards({ selected, onClickFn, imgA, imgB, emojiA, emojiB, titleA, descA, titleB, descB }) {
@@ -508,7 +1041,7 @@
         awaitingDecision: false
       });
     } else {
-      // 성공: 일단 선택한 상자 + 나머지 4개 상자 내용물 전부 공개
+      // 성공: 선택한 상자 + 나머지 4개 상자 내용물 전부 공개
       playTone(680, 0.14);
       setTimeout(() => playTone(880, 0.14), 90);
       let newAcc = (cur.acc || 0) + val;
