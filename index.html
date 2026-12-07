@@ -24,6 +24,28 @@
     }
     .animate-pop { animation: popIn 0.25s ease-out forwards; }
 
+    @keyframes podiumRise {
+      0% { transform: translateY(42px) scale(0.92); opacity: 0; }
+      70% { transform: translateY(-6px) scale(1.03); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    .podium-rise {
+      animation: podiumRise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .podium-gold {
+      background: linear-gradient(180deg, #fef08a 0%, #f59e0b 45%, #b45309 100%);
+      box-shadow: 0 0 24px rgba(245, 158, 11, 0.45), inset 0 2px 6px rgba(255, 255, 255, 0.65);
+    }
+    .podium-silver {
+      background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 48%, #64748b 100%);
+      box-shadow: 0 0 18px rgba(203, 213, 225, 0.3), inset 0 2px 6px rgba(255, 255, 255, 0.7);
+    }
+    .podium-bronze {
+      background: linear-gradient(180deg, #fed7aa 0%, #d97706 48%, #7c2d12 100%);
+      box-shadow: 0 0 18px rgba(217, 119, 6, 0.3), inset 0 2px 6px rgba(255, 255, 255, 0.45);
+    }
+
     .gold-win {
       background: linear-gradient(135deg, #fef08a 0%, #f59e0b 52%, #d97706 100%);
       color: #1e1b4b;
@@ -115,6 +137,13 @@
   let audioCtx = null;
   let soundEnabled = true;
   let lastEffectKey = "";
+  let podiumAnimatedOnce = false;
+
+  function toList(val) {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (val && typeof val === "object") return Object.values(val).filter(Boolean);
+    return [];
+  }
 
   function getActivePrizes() {
     return DEFAULT_PRIZES.map(p => ({
@@ -529,26 +558,38 @@
     const step = stateData.currentStep || "LOBBY";
     document.getElementById("headerStepBadge").textContent = stepNames[step] || step;
 
-    if (step === "LOBBY") return renderLobby(app, me, playerList);
-    if (step === "1R_TEST") return render1RTest(app, me);
-    if (step === "1R_TEST_RESULT") return render1RTestResult(app, playerList);
-    if (step === "1R_MAIN") return render1RMain(app, me);
-    if (step === "1R_RESULT") return render1RResult(app, me, playerList);
-    if (step === "1R_SUMMARY") return renderRoundSummary(app, me, playerList, "1R", me.r1Main?.earned ?? 1);
-    if (step === "2R_TEST") return render2RTest(app, me, playerList.length);
-    if (step === "2R_TEST_RESULT") return render2RTestResult(app, playerList);
-    if (step === "2R_MAIN") return render2RMain(app, me, playerList.length);
-    if (step === "2R_REVEAL") return render2RReveal(app, playerList);
-    if (step === "2R_SUMMARY") return render2RSummary(app, me, playerList);
-    if (step === "3R_TEST") return render3RPlay(app, me, true);
-    if (step === "3R_TEST_RESULT") return render3RTestResult(app, me);
-    if (step === "3R_MAIN") return render3RPlay(app, me, false);
-    if (step === "3R_RESULT") return render3RResult(app, me);
-    if (step === "3R_SUMMARY") return renderRoundSummary(app, me, playerList, "3R", me.r3Main?.earned ?? 0);
-    if (step === "BETTING") return renderBetting(app, me, playerList);
-    if (step === "REVEAL") return renderReveal(app, me, playerList);
+    try {
+      if (step === "LOBBY") return renderLobby(app, me, playerList);
+      if (step === "1R_TEST") return render1RTest(app, me);
+      if (step === "1R_TEST_RESULT") return render1RTestResult(app, playerList);
+      if (step === "1R_MAIN") return render1RMain(app, me);
+      if (step === "1R_RESULT") return render1RResult(app, me, playerList);
+      if (step === "1R_SUMMARY") return renderRoundSummary(app, me, playerList, "1R", me.r1Main?.earned ?? 1);
+      if (step === "2R_TEST") return render2RTest(app, me, playerList.length);
+      if (step === "2R_TEST_RESULT") return render2RTestResult(app, playerList);
+      if (step === "2R_MAIN") return render2RMain(app, me, playerList.length);
+      if (step === "2R_REVEAL") return render2RReveal(app, playerList);
+      if (step === "2R_SUMMARY") return render2RSummary(app, me, playerList);
+      if (step === "3R_TEST") return render3RPlay(app, me, true);
+      if (step === "3R_TEST_RESULT") return render3RTestResult(app, me);
+      if (step === "3R_MAIN") return render3RPlay(app, me, false);
+      if (step === "3R_RESULT") return render3RResult(app, me);
+      if (step === "3R_SUMMARY") return renderRoundSummary(app, me, playerList, "3R", me.r3Main?.earned ?? 0);
+      if (step === "BETTING") return renderBetting(app, me, playerList);
+      if (step === "REVEAL") return renderReveal(app, me, playerList);
+    } catch (err) {
+      console.error("Render error:", err);
+      app.innerHTML = `
+        <div class="mt-6 bg-slate-900 border border-rose-500/50 rounded-2xl p-5 text-center">
+          <div class="text-sm font-black text-rose-300">화면 표시 중 일시적인 오류가 발생했습니다</div>
+          <p class="text-xs text-slate-400 mt-2 break-all">${escapeHtml(err.message || String(err))}</p>
+          <button onclick="render()" class="mt-4 px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-black text-xs">다시 불러오기</button>
+        </div>
+      `;
+    }
   }
 
+  // --- LOBBY ---
   function renderLobby(app, me, playerList) {
     const joined = playerList.filter(p => p.claimed).length;
     app.innerHTML = `
@@ -558,78 +599,82 @@
         <p class="text-xs text-slate-400 mt-1.5">현재 <span class="text-amber-400 font-extrabold">${joined} / ${playerList.length}명</span> 접속 완료</p>
 
         <div class="mt-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 font-bold">
-          🔊 휴대폰 무음(매너모드)을 해제하고 볼륨을 켜두세요!
+          🔊 휴대폰 매너모드를 해제하고 볼륨을 켜두세요!
         </div>
 
         <div class="mt-4 p-4 rounded-xl bg-slate-950 border border-slate-800 text-left text-xs text-slate-300 space-y-2 leading-relaxed">
           <p class="font-extrabold text-amber-300">📌 진행 규칙 요약</p>
-          <p>• 모든 경품함에 내 이름 공 <b>기본 1개</b>가 이미 고정되어 있습니다.</p>
-          <p>• 입장 보너스 <b>+2공</b>과 1~3R에서 획득한 공을 원하는 경품에 자유롭게 배팅합니다.</p>
+          <p>• 10개 경품함마다 내 이름 공 <b>기본 1개</b>가 이미 고정되어 있습니다.</p>
+          <p>• 입장 보너스 <b>+2공</b>과 1~3R 획득 공을 원하는 경품에 추가 배팅합니다.</p>
           <p>• 모든 라운드는 타이머 없이 진행자 구두 안내에 따라 수동 마감됩니다.</p>
         </div>
       </div>
     `;
   }
 
-  // =========================================================================
-  // 8. 1R 밸런스 게임 (세로 1열 16:9 이미지 + 중앙 VS 배지 + 하단 텍스트)
-  // =========================================================================
-  function build1RVsCards({ selected, onClickFn, imgA, imgB, emojiA, emojiB, titleA, descA, titleB, descB }) {
-    const renderImgBox = (url, emoji, alt) => {
-      if (url && url.trim()) {
-        return `
-          <div class="w-full aspect-video bg-slate-950 overflow-hidden relative flex items-center justify-center">
-            <img src="${escapeHtml(url.trim())}" alt="${escapeHtml(alt)}"
-              class="w-full h-full object-contain"
-              onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-            <div class="hidden w-full h-full items-center justify-center bg-slate-800/80 text-6xl">${emoji}</div>
-          </div>
-        `;
-      }
-      return `
-        <div class="w-full aspect-video bg-slate-800/70 flex items-center justify-center text-6xl">
-          ${emoji}
+  // --- 라운드 종료 최종 정산표 (1R_SUMMARY / 3R_SUMMARY) ---
+  function renderRoundSummary(app, me, playerList, roundLabel, earned) {
+    app.innerHTML = `
+      <div class="mt-2 space-y-4">
+        <div class="bg-amber-500/15 border border-amber-500/40 rounded-2xl p-4 text-center">
+          <div class="text-xs text-amber-200 font-bold">${escapeHtml(me.name)}님 ${roundLabel} 획득 · 현재 총 보유 공</div>
+          <div class="text-2xl font-black text-amber-400 mt-1">+${earned}공 <span class="text-sm text-white font-extrabold">(누적 ${me.bonusBalls ?? 2}공)</span></div>
         </div>
-      `;
-    };
+        ${renderLeaderboardSection(playerList, `${roundLabel} 종료`)}
+      </div>
+    `;
+  }
 
-    const renderOptionCard = (choiceKey, imgUrl, emoji, title, desc) => {
-      const isSel = selected === choiceKey;
+  // =========================================================================
+  // 8. 1R 밸런스 게임 (세로 1열 16:9 풀사이즈 이미지 + 카드 사이 중앙 VS 배지)
+  // =========================================================================
+  function build1RVsCards({ selected, onSelectFn, itemA, itemB }) {
+    const renderCard = (key, item) => {
+      const isSel = selected === key;
+      const imgUrl = (item.img || "").trim();
+      const mediaHtml = imgUrl
+        ? `<div class="relative w-full aspect-video bg-slate-950 overflow-hidden flex items-center justify-center">
+             <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(item.title)}" class="w-full h-full object-contain"
+               onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+             <div class="hidden w-full h-full items-center justify-center text-5xl bg-slate-800">${item.emoji}</div>
+           </div>`
+        : `<div class="w-full aspect-video bg-gradient-to-b from-slate-800 to-slate-900 flex flex-col items-center justify-center">
+             <span class="text-5xl">${item.emoji}</span>
+           </div>`;
+
       return `
-        <button onclick="${onClickFn}('${choiceKey}')"
+        <button onclick="${onSelectFn}('${key}')"
           class="w-full rounded-2xl overflow-hidden border-2 text-left transition active:scale-[0.98] flex flex-col ${
             isSel
-              ? "border-amber-400 bg-amber-500/20 shadow-[0_0_24px_rgba(251,191,36,0.28)]"
-              : "border-slate-800 bg-slate-900"
+              ? "border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50 shadow-lg"
+              : "border-slate-700 bg-slate-900 hover:border-slate-500"
           }">
-          ${renderImgBox(imgUrl, emoji, title)}
-          <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 w-full">
+          ${mediaHtml}
+          <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 ${isSel ? "bg-amber-500/15" : "bg-slate-900"}">
             <div class="min-w-0">
-              <div class="text-sm font-black text-white leading-tight break-keep">${title}</div>
-              <p class="text-[11px] text-slate-400 mt-0.5 leading-snug break-keep">${desc}</p>
+              <div class="text-sm font-black text-white leading-tight break-keep">${escapeHtml(item.title)}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5 leading-snug break-keep">${escapeHtml(item.sub)}</div>
             </div>
-            ${isSel
-              ? '<span class="shrink-0 text-[11px] px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-black">✓ 선택됨</span>'
-              : '<span class="shrink-0 text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold">선택</span>'}
+            <span class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-black ${
+              isSel ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-slate-400"
+            }">
+              ${isSel ? "✓ 선택됨" : "선택"}
+            </span>
           </div>
         </button>
       `;
     };
 
     return `
-      <div class="flex flex-col mt-3">
-        ${renderOptionCard("A", imgA, emojiA, titleA, descA)}
-
-        <!-- 중앙 VS 배지 (이미지를 가리지 않도록 카드 사이 구분선에 배치) -->
-        <div class="flex items-center justify-center gap-3 my-2">
-          <div class="h-px flex-1 bg-gradient-to-r from-transparent via-slate-700 to-amber-500/50"></div>
-          <div class="w-10 h-10 rounded-full bg-gradient-to-br from-amber-400 to-rose-500 text-slate-950 font-black text-xs flex items-center justify-center border-2 border-slate-950 shadow-lg shrink-0">
+      <div class="mt-4 space-y-2">
+        ${renderCard("A", itemA)}
+        <div class="relative flex items-center justify-center py-0.5">
+          <div class="w-full border-t border-slate-800"></div>
+          <span class="absolute w-10 h-10 rounded-full bg-rose-600 text-white font-black text-xs flex items-center justify-center border-[3px] border-slate-950 shadow-xl">
             VS
-          </div>
-          <div class="h-px flex-1 bg-gradient-to-l from-transparent via-slate-700 to-rose-500/50"></div>
+          </span>
         </div>
-
-        ${renderOptionCard("B", imgB, emojiB, titleB, descB)}
+        ${renderCard("B", itemB)}
       </div>
     `;
   }
@@ -640,8 +685,8 @@
   }
 
   function render1RTest(app, me) {
-    const sel = me.r1Test;
     const imgs = getR1Images();
+    const sel = me.r1Test;
     app.innerHTML = `
       <div class="mt-2">
         <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300">1R 연습 게임 (보너스 공 없음)</span>
@@ -650,15 +695,9 @@
 
         ${build1RVsCards({
           selected: sel,
-          onClickFn: "submit1RTest",
-          imgA: imgs.testA,
-          imgB: imgs.testB,
-          emojiA: "🍜",
-          emojiB: "🌶️",
-          titleA: "짜장면",
-          descA: "달콤 짭짤한 근본의 맛",
-          titleB: "짬뽕",
-          descB: "얼큰 시원한 해장 국물"
+          onSelectFn: "submit1RTest",
+          itemA: { title: "짜장면", sub: "달콤 짭짤한 근본의 맛", emoji: "🍜", img: imgs.testA },
+          itemB: { title: "짬뽕", sub: "얼큰 시원한 해장 국물", emoji: "🌶️", img: imgs.testB }
         })}
 
         <p class="text-center text-xs text-slate-400 mt-4">
@@ -676,11 +715,11 @@
         <span class="text-xs text-indigo-300 font-bold">1R 연습 게임 결과</span>
         <h2 class="text-xl font-black mt-1">우리 팀의 선택은?</h2>
         <div class="grid grid-cols-2 gap-3 mt-5">
-          <div class="p-4 rounded-xl bg-slate-950 border-2 ${a >= b ? "border-amber-400" : "border-slate-800"}">
+          <div class="p-4 rounded-xl bg-slate-950 border ${a >= b ? "border-amber-400" : "border-slate-800"}">
             <div class="text-sm font-bold">🍜 짜장면</div>
             <div class="text-2xl font-black text-amber-400 mt-1">${a}명</div>
           </div>
-          <div class="p-4 rounded-xl bg-slate-950 border-2 ${b >= a ? "border-amber-400" : "border-slate-800"}">
+          <div class="p-4 rounded-xl bg-slate-950 border ${b >= a ? "border-amber-400" : "border-slate-800"}">
             <div class="text-sm font-bold">🌶️ 짬뽕</div>
             <div class="text-2xl font-black text-amber-400 mt-1">${b}명</div>
           </div>
@@ -695,12 +734,14 @@
     playTone(560, 0.1);
     save1RMain();
   }
+
   function toggle1RConf() {
     r1Conf = !r1Conf;
     playTone(r1Conf ? 720 : 420, 0.1);
     if (r1Choice) save1RMain();
     else render();
   }
+
   function save1RMain() {
     if (!r1Choice) return;
     db.ref(`players/${myId}/r1Main`).set({ choice: r1Choice, confident: r1Conf, earned: 0 });
@@ -712,22 +753,16 @@
       <div class="mt-2">
         <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">1R 본게임 · 무기명 다수결</span>
         <h2 class="text-xl font-black mt-2">더 선호하는 회사 점심시간은?</h2>
-        <p class="text-xs text-slate-400 mt-1">다수파 적중 <b>+3공</b> / 소수파 <b>+1공</b> (동률 시 양쪽 다수파)</p>
+        <p class="text-xs text-slate-400 mt-1">다수파 <b>+3공</b> / 소수파 <b>+1공</b> (동률 시 양쪽 다수파 · 무기명)</p>
 
         ${build1RVsCards({
           selected: r1Choice,
-          onClickFn: "select1RMain",
-          imgA: imgs.mainA,
-          imgB: imgs.mainB,
-          emojiA: "🕚",
-          emojiB: "🕧",
-          titleA: "11:20 첫 타임",
-          descA: "배고픔 빠른 해결, 대신 오후가 길다",
-          titleB: "12:40 마지막 타임",
-          descB: "오후가 짧다, 대신 오전 공복 버티기"
+          onSelectFn: "select1RMain",
+          itemA: { title: "11:20 첫 타임", sub: "배고픔 빠른 해결, 오후가 길다", emoji: "🕚", img: imgs.mainA },
+          itemB: { title: "12:40 마지막 타임", sub: "오후가 짧다, 오전 공복 버티기", emoji: "🕧", img: imgs.mainB }
         })}
 
-        <div class="mt-4 p-4 rounded-2xl border ${r1Conf ? "border-rose-500 bg-rose-950/30" : "border-slate-800 bg-slate-900"} flex items-center justify-between gap-3">
+        <div class="mt-4 p-4 rounded-2xl bg-slate-900 border ${r1Conf ? "border-rose-500 bg-rose-950/30" : "border-slate-800"} flex items-center justify-between gap-3">
           <div>
             <div class="text-sm font-extrabold text-rose-300">🔥 확신 스위치 (하이리스크)</div>
             <div class="text-[11px] text-slate-400 mt-0.5">ON 시 다수파 적중 <b>+5공</b> / 실패 <b>0공</b></div>
@@ -738,7 +773,7 @@
         </div>
 
         <p class="text-center text-xs text-slate-400 mt-4">
-          ${r1Choice ? `✅ 제출 완료 (<b class="text-amber-300">${r1Choice === "A" ? "11:20" : "12:40"}</b>${r1Conf ? " · 확신 ON" : ""}) — 마감 전 변경 가능` : "카드를 눌러 선택해 주세요."}
+          ${r1Choice ? "✅ 제출 완료! 진행자 마감 전까지 변경 가능합니다." : "위 선택지 중 하나를 눌러 제출해 주세요."}
         </p>
       </div>
     `;
@@ -751,38 +786,21 @@
     app.innerHTML = `
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center mt-4">
         <span class="text-xs text-amber-300 font-bold">1R 본게임 결과 (무기명 집계)</span>
-        <h2 class="text-xl font-black mt-1">회사 점심시간 투표 결과</h2>
+        <h2 class="text-xl font-black mt-1">점심시간 투표 결과</h2>
         <div class="grid grid-cols-2 gap-3 mt-5">
-          <div class="p-4 rounded-xl bg-slate-950 border-2 ${a >= b ? "border-amber-400" : "border-slate-800"}">
+          <div class="p-4 rounded-xl bg-slate-950 border ${a >= b ? "border-amber-400" : "border-slate-800"}">
             <div class="text-sm font-bold">🕚 11:20</div>
             <div class="text-2xl font-black text-amber-400 mt-1">${a}명</div>
-            ${a >= b ? '<div class="text-[11px] text-emerald-300 font-bold mt-1">👑 다수파</div>' : ""}
           </div>
-          <div class="p-4 rounded-xl bg-slate-950 border-2 ${b >= a ? "border-amber-400" : "border-slate-800"}">
+          <div class="p-4 rounded-xl bg-slate-950 border ${b >= a ? "border-amber-400" : "border-slate-800"}">
             <div class="text-sm font-bold">🕧 12:40</div>
             <div class="text-2xl font-black text-amber-400 mt-1">${b}명</div>
-            ${b >= a ? '<div class="text-[11px] text-emerald-300 font-bold mt-1">👑 다수파</div>' : ""}
           </div>
         </div>
         <div class="mt-5 p-4 rounded-xl bg-amber-500/15 border border-amber-500/40">
-          <div class="text-xs text-amber-200">${escapeHtml(me.name)}님 1R 획득 보상</div>
+          <div class="text-xs text-amber-200">${escapeHtml(me.name)}님 획득 보상</div>
           <div class="text-2xl font-black text-amber-400 mt-1">+${earned}공</div>
-          <div class="text-[11px] text-slate-300 mt-1">현재 총 보너스 공: <b class="text-white">${me.bonusBalls ?? 2}공</b></div>
         </div>
-      </div>
-    `;
-  }
-
-  // 1R / 3R 최종 정산표 (전체 공 순위표 포함)
-  function renderRoundSummary(app, me, playerList, roundLabel, roundEarned) {
-    app.innerHTML = `
-      <div class="mt-2 space-y-4">
-        <div class="bg-amber-500/15 border border-amber-500/40 rounded-2xl p-4 text-center">
-          <div class="text-xs text-amber-200">${escapeHtml(me.name)}님 ${roundLabel} 획득 보상</div>
-          <div class="text-2xl font-black text-amber-400 mt-1">+${roundEarned}공</div>
-          <div class="text-xs text-slate-300 mt-1">현재 누적 보너스 공: <b class="text-white text-sm">${me.bonusBalls ?? 2}공</b></div>
-        </div>
-        ${renderLeaderboardSection(playerList, `${roundLabel} 종료`)}
       </div>
     `;
   }
@@ -800,7 +818,9 @@
     const sel = me.r2Test;
     let btns = "";
     for (let i = 1; i <= maxNum; i++) {
-      btns += `<button onclick="submit2RTest(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${sel === i ? "bg-amber-400 text-slate-950 border-amber-300" : "bg-slate-900 border-slate-800 text-white"}">${i}</button>`;
+      btns += `<button onclick="submit2RTest(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${
+        sel === i ? "bg-amber-400 text-slate-950 border-amber-300" : "bg-slate-900 border-slate-800 text-white"
+      }">${i}</button>`;
     }
     app.innerHTML = `
       <div class="mt-2">
@@ -808,7 +828,9 @@
         <h2 class="text-xl font-black mt-2">1 ~ ${maxNum} 눈치 숫자 연습</h2>
         <p class="text-xs text-slate-400 mt-1">다른 사람과 겹치지 않는 가장 큰 숫자를 노려보세요!</p>
         <div class="grid grid-cols-5 gap-2 mt-4">${btns}</div>
-        <p class="text-center text-xs text-slate-400 mt-4">${sel ? `선택한 숫자: <b class="text-amber-300">${sel}</b> (마감 전 변경 가능)` : "숫자를 하나 선택하세요"}</p>
+        <p class="text-center text-xs text-slate-400 mt-4">
+          ${sel ? `선택한 숫자: <b class="text-amber-300">${sel}</b> (마감 전 변경 가능)` : "숫자를 하나 선택하세요"}
+        </p>
       </div>
     `;
   }
@@ -827,24 +849,27 @@
       const names = map[i] || [];
       if (names.length === 0) {
         cells += `
-          <div class="p-2 rounded-xl border border-slate-800/50 bg-slate-900/40 text-center opacity-35 flex flex-col items-center justify-center min-h-[64px]">
-            <div class="font-bold text-sm text-slate-600">${i}</div>
-            <div class="text-[10px] text-slate-700">0명</div>
-          </div>`;
+          <div class="p-2 rounded-xl border border-slate-900 bg-slate-950/50 text-center opacity-30 flex flex-col items-center justify-center min-h-[62px]">
+            <div class="font-bold text-sm text-slate-500">${i}</div>
+            <div class="text-[10px] text-slate-600">-</div>
+          </div>
+        `;
       } else if (names.length === 1) {
         cells += `
-          <div class="p-2 rounded-xl border-2 border-emerald-500 bg-emerald-500/20 text-center flex flex-col items-center justify-center min-h-[64px]">
+          <div class="p-2 rounded-xl border border-emerald-500 bg-emerald-500/20 text-center flex flex-col items-center justify-center min-h-[62px]">
             <div class="font-black text-sm text-emerald-300">${i}</div>
-            <div class="text-xs font-extrabold text-white break-keep leading-tight mt-1">${escapeHtml(names[0])}</div>
-          </div>`;
+            <div class="text-xs font-extrabold text-white break-keep leading-tight mt-0.5">${escapeHtml(names[0])}</div>
+          </div>
+        `;
       } else {
         cells += `
-          <div class="p-2 rounded-xl border border-rose-500 bg-rose-500/20 text-center flex flex-col items-center justify-center min-h-[64px]">
-            <div class="font-black text-xs text-rose-300">${i} <span class="text-[10px]">(${names.length})</span></div>
+          <div class="p-2 rounded-xl border border-rose-500 bg-rose-500/20 text-center flex flex-col items-center justify-center min-h-[62px]">
+            <div class="font-black text-xs text-rose-300">${i} (${names.length})</div>
             <div class="flex flex-wrap justify-center gap-1 mt-1">
-              ${names.map(nm => `<span class="text-[11px] font-bold text-rose-100 bg-rose-950/70 px-1.5 py-0.5 rounded leading-tight break-keep">${escapeHtml(nm)}</span>`).join("")}
+              ${names.map(nm => `<span class="text-[10px] font-bold text-rose-100 bg-rose-950/70 px-1 py-0.5 rounded leading-tight break-keep">${escapeHtml(nm)}</span>`).join("")}
             </div>
-          </div>`;
+          </div>
+        `;
       }
     }
     app.innerHTML = `
@@ -865,7 +890,9 @@
     const sel = me.r2Main?.num || null;
     let btns = "";
     for (let i = 1; i <= maxNum; i++) {
-      btns += `<button onclick="submit2RMain(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${sel === i ? "bg-amber-400 text-slate-950 border-amber-300" : "bg-slate-900 border-slate-800 text-white"}">${i}</button>`;
+      btns += `<button onclick="submit2RMain(${i})" class="py-3 rounded-xl font-extrabold text-sm border transition active:scale-95 ${
+        sel === i ? "bg-amber-400 text-slate-950 border-amber-300" : "bg-slate-900 border-slate-800 text-white"
+      }">${i}</button>`;
     }
     app.innerHTML = `
       <div class="mt-2">
@@ -874,10 +901,12 @@
         <div class="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-xl p-3 mt-2 space-y-1 leading-relaxed">
           <p>• 단독 생존 큰 수 순: <b>1위 +5공 / 2위 +4공 / 3위 +3공 / 4위~ +2공</b></p>
           <p>• <span class="text-cyan-300 font-bold">역발상 변칙:</span> 단독 생존 중 <b>가장 작은 숫자</b>도 <b>+4공</b>!</p>
-          <p>• 2명 이상 겹치면 중복 아웃 (참가상 <b>+1공</b>)</p>
+          <p>• 2명 이상 겹치거나 미제출 시 <b>+1공</b></p>
         </div>
         <div class="grid grid-cols-5 gap-2 mt-3">${btns}</div>
-        <p class="text-center text-xs text-slate-400 mt-3">${sel ? `✅ 선택한 비밀 숫자: <b class="text-amber-300">${sel}</b>` : "숫자를 하나 선택해 주세요"}</p>
+        <p class="text-center text-xs text-slate-400 mt-3">
+          ${sel ? `✅ 선택한 비밀 숫자: <b class="text-amber-300">${sel}</b>` : "숫자를 하나 선택해 주세요"}
+        </p>
       </div>
     `;
   }
@@ -898,50 +927,60 @@
     let cells = "";
     for (let i = 1; i <= maxNum; i++) {
       const names = map[i] || [];
+      const isEmpty = names.length === 0;
+
       if (!emptyCleared) {
-        // 처음에는 1~N 전체가 ?로 표시
+        // 초기에는 1~N 전체가 ?로 표시
         cells += `
-          <div class="p-2.5 rounded-xl border-2 border-slate-700 bg-slate-900 text-center flex flex-col items-center justify-center min-h-[68px]">
+          <div class="p-2.5 rounded-xl border-2 border-slate-700 bg-slate-900 text-center flex flex-col items-center justify-center min-h-[66px]">
             <div class="font-black text-base text-amber-300">${i}</div>
             <div class="text-xs font-bold text-slate-400 mt-0.5">?</div>
-          </div>`;
-      } else if (names.length === 0) {
-        // 빈 숫자 일괄 소거 완료
+          </div>
+        `;
+      } else if (isEmpty) {
+        // 관리자가 빈 숫자 일괄 소거 클릭 후
         cells += `
-          <div class="p-2 rounded-xl border border-slate-900 bg-slate-950/60 text-center opacity-25 flex flex-col items-center justify-center min-h-[68px]">
+          <div class="p-2 rounded-xl border border-slate-900 bg-slate-950/50 text-center opacity-25 flex flex-col items-center justify-center min-h-[66px]">
             <div class="font-bold text-sm text-slate-600 line-through">${i}</div>
             <div class="text-[10px] text-slate-700">0명</div>
-          </div>`;
+          </div>
+        `;
       } else if (!revealed[i]) {
+        // 빈 숫자 제거 후 남은 미오픈 숫자
         cells += `
-          <div class="p-2.5 rounded-xl border-2 border-amber-500/70 bg-slate-900 text-center animate-pulse flex flex-col items-center justify-center min-h-[68px]">
+          <div class="p-2.5 rounded-xl border-2 border-amber-500/70 bg-slate-900 text-center animate-pulse flex flex-col items-center justify-center min-h-[66px]">
             <div class="font-black text-base text-amber-300">${i}</div>
-            <div class="text-xs font-bold text-slate-300 mt-0.5">?</div>
-          </div>`;
+            <div class="text-xs font-bold text-white mt-0.5">?</div>
+          </div>
+        `;
       } else if (names.length === 1) {
+        // 단독 생존 오픈 (이름 잘림 없이 전체 표시)
         cells += `
-          <div class="p-2.5 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 text-center animate-pop flex flex-col items-center justify-center min-h-[68px]">
+          <div class="p-2 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 text-center animate-pop flex flex-col items-center justify-center min-h-[66px]">
             <div class="font-black text-sm text-emerald-300">${i}</div>
-            <div class="text-xs font-extrabold text-white break-keep leading-tight mt-1">${escapeHtml(names[0])}</div>
-          </div>`;
+            <div class="text-xs font-extrabold text-white break-keep leading-tight mt-0.5">${escapeHtml(names[0])}</div>
+          </div>
+        `;
       } else {
+        // 중복 아웃 오픈 (모든 이름 잘림 없이 전체 표시)
         cells += `
-          <div class="p-2 rounded-xl border border-rose-500 bg-rose-500/20 text-center animate-pop flex flex-col items-center justify-center min-h-[68px]">
+          <div class="p-2 rounded-xl border border-rose-500 bg-rose-500/20 text-center animate-pop flex flex-col items-center justify-center min-h-[66px]">
             <div class="font-black text-xs text-rose-300">${i} <span class="text-[10px]">(${names.length}명)</span></div>
             <div class="flex flex-wrap justify-center gap-1 mt-1">
-              ${names.map(nm => `<span class="text-[11px] font-bold text-rose-100 bg-rose-950/75 px-1.5 py-0.5 rounded leading-tight break-keep">${escapeHtml(nm)}</span>`).join("")}
+              ${names.map(nm => `<span class="text-[10px] font-bold text-rose-100 bg-rose-950/75 px-1.5 py-0.5 rounded leading-tight break-keep">${escapeHtml(nm)}</span>`).join("")}
             </div>
-          </div>`;
+          </div>
+        `;
       }
     }
 
     app.innerHTML = `
       <div class="mt-2">
-        <h2 class="text-lg font-black text-center">2R 숫자판 실시간 오픈</h2>
+        <h2 class="text-lg font-black text-center">🔢 2R 숫자판 실시간 오픈</h2>
         <p class="text-xs text-center text-slate-400 mt-1">
           ${emptyCleared
-            ? "빈 숫자가 제거되었습니다! 진행자가 남은 숫자를 공개합니다."
-            : "진행자가 곧 0명(빈 숫자)을 한 번에 제거합니다..."}
+            ? "0명 숫자가 제거되었습니다! 남은 숫자가 하나씩 공개됩니다."
+            : "진행자가 곧 0명(빈 숫자)을 한 번에 제거하고 공개를 시작합니다!"}
         </p>
         <div class="grid grid-cols-3 gap-2 mt-4">${cells}</div>
       </div>
@@ -952,8 +991,6 @@
     const survivors = playerList
       .filter(p => p.r2Main?.status === "SURVIVED")
       .sort((a, b) => b.r2Main.num - a.r2Main.num);
-    const maxNum = survivors.length > 0 ? survivors[0].r2Main.num : null;
-    const minNum = survivors.length >= 2 ? survivors[survivors.length - 1].r2Main.num : null;
     const earned = me.r2Main?.earned ?? 1;
 
     app.innerHTML = `
@@ -964,35 +1001,32 @@
           <div class="text-xs text-slate-300 mt-1">${escapeHtml(me.r2Main?.rankLabel || "중복/미제출 참가상")}</div>
         </div>
 
-        <!-- 2R 단독 생존자 명단: 1위(최댓값)와 최솟값 생존자 2명만 눈에 띄게 하이라이트 -->
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h3 class="text-sm font-extrabold text-emerald-400 mb-2">🏆 2R 단독 생존자 명단 (큰 숫자 순)</h3>
+          <h3 class="text-sm font-extrabold text-emerald-400 mb-2.5">🏆 단독 생존자 정산 (큰 숫자 순)</h3>
           ${survivors.length === 0 ? '<p class="text-xs text-slate-400">단독 생존자가 없습니다.</p>' : `
             <div class="space-y-2 text-xs">
               ${survivors.map((s, idx) => {
-                const isMax = s.r2Main.isMaxSurvivor !== undefined ? s.r2Main.isMaxSurvivor : s.r2Main.num === maxNum;
-                const isMin = s.r2Main.isMinSurvivor !== undefined ? s.r2Main.isMinSurvivor : (minNum !== null && s.r2Main.num === minNum);
-
-                const rowClass = isMax
-                  ? "bg-amber-500/20 border-2 border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.28)]"
+                // 단독 생존자 중 최댓값(1위)과 최솟값 2명만 눈에 띄게 하이라이트
+                const isMax = s.r2Main.isMaxSurvivor || idx === 0;
+                const isMin = s.r2Main.isMinSurvivor || (survivors.length >= 2 && idx === survivors.length - 1);
+                const rowCls = isMax
+                  ? "bg-amber-500/20 border-2 border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.25)]"
                   : isMin
                     ? "bg-cyan-500/20 border-2 border-cyan-400 shadow-[0_0_16px_rgba(34,211,238,0.25)]"
                     : "bg-slate-950 border border-slate-800";
-
-                const tagHtml = isMax
+                const specialBadge = isMax
                   ? '<span class="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">👑 최댓값 1위</span>'
                   : isMin
                     ? '<span class="px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-black">⚡ 최솟값 생존</span>'
-                    : `<span class="text-[11px] text-slate-400">${idx + 1}위</span>`;
-
+                    : `<span class="text-slate-400 text-[11px]">${escapeHtml(s.r2Main.rankLabel)}</span>`;
                 return `
-                  <div class="flex justify-between items-center py-2.5 px-3 rounded-xl ${rowClass}">
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <span class="font-black ${isMax ? "text-amber-300" : isMin ? "text-cyan-300" : "text-emerald-300"}">[${s.r2Main.num}번]</span>
+                  <div class="flex justify-between items-center gap-2 py-2.5 px-3 rounded-xl ${rowCls}">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <b class="${isMax ? "text-amber-300" : isMin ? "text-cyan-300" : "text-emerald-300"}">[${s.r2Main.num}번]</b>
                       <span class="font-extrabold text-white text-sm">${escapeHtml(s.name)}</span>
-                      ${tagHtml}
+                      ${specialBadge}
                     </div>
-                    <span class="shrink-0 font-black ${isMax ? "text-amber-300 text-sm" : isMin ? "text-cyan-300 text-sm" : "text-amber-300"}">+${s.r2Main.earned}공</span>
+                    <span class="shrink-0 font-black text-amber-300 text-sm">+${s.r2Main.earned}공</span>
                   </div>
                 `;
               }).join("")}
@@ -1006,33 +1040,33 @@
   }
 
   // =========================================================================
-  // 10. 3R 멈출까, 한 번 더? (상자 클릭 -> 5개 전부 공개 -> 도전/멈춤 선택)
+  // 10. 3R 멈출까, 한 번 더? (상자 5개 전부 공개 -> 하단 도전/멈춤 선택)
   // =========================================================================
-  function getDefaultStageBoxes(stageNum) {
-    if (stageNum === 1) return [1, 1, 1, 2, 2];
-    if (stageNum === 2) return [1, 1, 2, 2, -1];
+  function getDefaultStageBoxes(stage) {
+    if (stage === 1) return [1, 1, 1, 2, 2];
+    if (stage === 2) return [1, 1, 2, 2, -1];
     return [2, 3, -1, -1, -1];
   }
 
   function pick3RBox(boxIdx, isTest) {
     const path = isTest ? "r3Test" : "r3Main";
     const me = playersData[myId];
-    const cur = me[path] || { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0, lastPicked: null, awaitingDecision: false };
+    const cur = me?.[path] || { stage: 0, acc: 0, doubleChance: false, status: "PLAYING", earned: 0, lastPicked: null, awaitingDecision: false };
     if (cur.status !== "PLAYING" || cur.awaitingDecision) return;
 
-    const targetStage = cur.stage + 1;
+    const nextStage = (cur.stage || 0) + 1;
     const maxStage = isTest ? 2 : 3;
-    if (targetStage > maxStage) return;
+    if (nextStage > maxStage) return;
 
-    const boxes = r3BoxesData[myId]?.[`stage${targetStage}`] || getDefaultStageBoxes(targetStage);
+    const rawBoxes = toList(r3BoxesData[myId]?.[`stage${nextStage}`]);
+    const boxes = rawBoxes.length === 5 ? rawBoxes : getDefaultStageBoxes(nextStage);
     const val = boxes[boxIdx];
 
     if (val === -1) {
-      // 폭탄: 흔들림 + 진동 + 폭탄 사운드, 5개 상자 내용물 공개 상태로 종료
       triggerImpact("bomb");
       const finalEarned = isTest ? 0 : (cur.doubleChance ? 0 : 1);
       db.ref(`players/${myId}/${path}`).set({
-        stage: targetStage,
+        stage: nextStage,
         acc: 0,
         doubleChance: !!cur.doubleChance,
         status: "BOMBED",
@@ -1041,22 +1075,20 @@
         awaitingDecision: false
       });
     } else {
-      // 성공: 선택한 상자 + 나머지 4개 상자 내용물 전부 공개
-      playTone(680, 0.14);
-      setTimeout(() => playTone(880, 0.14), 90);
+      playTone(660, 0.14);
       let newAcc = (cur.acc || 0) + val;
-      if (!isTest && targetStage === 3 && cur.doubleChance) {
+      if (!isTest && nextStage === 3 && cur.doubleChance) {
         newAcc = newAcc * 2;
       }
-      const isFinalStage = targetStage === maxStage;
+      const isFinished = nextStage >= maxStage;
       db.ref(`players/${myId}/${path}`).set({
-        stage: targetStage,
+        stage: nextStage,
         acc: newAcc,
         doubleChance: !!cur.doubleChance,
-        status: isFinalStage ? "STOPPED" : "PLAYING",
+        status: isFinished ? "STOPPED" : "PLAYING",
         earned: isTest ? 0 : newAcc,
         lastPicked: boxIdx,
-        awaitingDecision: !isFinalStage
+        awaitingDecision: !isFinished
       });
     }
   }
@@ -1385,24 +1417,38 @@
   // =========================================================================
   // 12. 경품 추첨 9단계 역순 공개 (10등->4등 / TOP 3 / 9단계 전체 명단)
   // =========================================================================
+  // 12. 경품 추첨 9단계 역순 공개 (10등->4등 / TOP 3 올림픽 포디움 / 9단계 전체 명단)
+  // =========================================================================
   function renderReveal(app, me, playerList) {
     const activePrizes = getActivePrizes();
     const revealOrder = [...activePrizes].reverse(); // idx 0=10등 .. 6=4등
-    const idx = stateData.revealIndex || 0;
+    const rawIdx = Number(stateData.revealIndex);
+    const idx = Number.isFinite(rawIdx) ? Math.max(0, Math.min(8, rawIdx)) : 0;
     const phase = stateData.revealPhase || "WAIT";
     const effectKey = `${idx}_${phase}`;
+
+    if (idx !== 7 || phase !== "OPEN") {
+      podiumAnimatedOnce = false;
+    }
 
     if (effectKey !== lastEffectKey && phase !== "WAIT") {
       lastEffectKey = effectKey;
       if (idx <= 6) {
         const curPrize = revealOrder[idx];
-        const winners = resultsData[curPrize?.id] || [];
+        const winners = curPrize ? toList(resultsData[curPrize.id]) : [];
         const iWon = winners.some(w => w.playerId === myId);
         setTimeout(() => triggerImpact(phase === "OPEN" && iWon ? "win" : "hint"), 80);
-      } else if (idx === 7) {
-        const top3 = ["prize_01", "prize_02", "prize_03"].flatMap(pid => resultsData[pid] || []);
-        const iWonTop3 = top3.some(w => w.playerId === myId);
-        setTimeout(() => triggerImpact(phase === "OPEN" && iWonTop3 ? "win" : "hint"), 80);
+      } else if (idx === 7 && phase === "HINT") {
+        setTimeout(() => triggerImpact("hint"), 80);
+      } else if (idx === 7 && phase === "OPEN") {
+        // 3등(0.1초) -> 2등(0.6초) -> 1등(1.1초) 상승 효과음
+        setTimeout(() => playTone(523.25, 0.16, "triangle", 0.2), 100);
+        setTimeout(() => playTone(659.25, 0.16, "triangle", 0.22), 600);
+        setTimeout(() => {
+          const top3 = ["prize_01", "prize_02", "prize_03"].reduce((acc, pid) => acc.concat(toList(resultsData[pid])), []);
+          const iWonTop3 = top3.some(w => w.playerId === myId);
+          triggerImpact(iWonTop3 ? "win" : "hint");
+        }, 1100);
       }
     }
 
@@ -1413,14 +1459,14 @@
       if (i === idx && phase !== "OPEN") continue;
       const pr = revealOrder[i];
       if (!pr) continue;
-      if ((resultsData[pr.id] || []).some(w => w.playerId === myId)) {
+      if (toList(resultsData[pr.id]).some(w => w.playerId === myId)) {
         myWonPrize = pr;
         break;
       }
     }
     if (!myWonPrize && ((idx === 7 && phase === "OPEN") || idx >= 8)) {
       for (const pid of ["prize_01", "prize_02", "prize_03"]) {
-        if ((resultsData[pid] || []).some(w => w.playerId === myId)) {
+        if (toList(resultsData[pid]).some(w => w.playerId === myId)) {
           myWonPrize = activePrizes.find(p => p.id === pid);
           break;
         }
@@ -1450,7 +1496,7 @@
             <h2 class="text-base font-black text-white text-center mb-3">🏆 2026 송년회 전체 당첨자 명단</h2>
             <div class="space-y-2.5">
               ${activePrizes.map(pr => {
-                const wList = resultsData[pr.id] || [];
+                const wList = toList(resultsData[pr.id]);
                 const isMyRow = wList.some(w => w.playerId === myId);
                 return `
                   <div class="p-3.5 rounded-xl border ${
@@ -1488,11 +1534,11 @@
       return;
     }
 
-    // 8단계 (idx === 7): TOP 3 배팅 비교표 및 포디움
+    // 8단계 (idx === 7): TOP 3 배팅 비교표 및 올림픽 3단 시상대
     if (idx === 7) {
-      const w1 = (resultsData["prize_01"] || [])[0];
-      const w2 = (resultsData["prize_02"] || [])[0];
-      const w3 = (resultsData["prize_03"] || [])[0];
+      const w1 = toList(resultsData["prize_01"])[0] || null;
+      const w2 = toList(resultsData["prize_02"])[0] || null;
+      const w3 = toList(resultsData["prize_03"])[0] || null;
       const finalists = [w1, w2, w3].filter(Boolean);
 
       if (phase === "WAIT") {
@@ -1540,10 +1586,39 @@
       }
 
       if (phase === "OPEN") {
-        const podiumOrder = [
-          { rank: 1, prize: activePrizes[0], win: w1 },
-          { rank: 2, prize: activePrizes[1], win: w2 },
-          { rank: 3, prize: activePrizes[2], win: w3 }
+        const shouldAnimate = !podiumAnimatedOnce;
+        podiumAnimatedOnce = true;
+
+        const buildPodiumColumn = ({ rank, medal, label, win, heightCls, blockCls, delaySec, isGold }) => {
+          if (!win) return `<div></div>`;
+          const isMe = win.playerId === myId;
+          const animStyle = shouldAnimate ? `style="animation-delay: ${delaySec}s;"` : "";
+          const animCls = shouldAnimate ? "podium-rise" : "";
+          return `
+            <div class="flex flex-col items-center justify-end ${animCls}" ${animStyle}>
+              <div class="text-center mb-2 px-1 w-full">
+                <div class="${isGold ? "text-3xl" : "text-2xl"} leading-none drop-shadow">${isGold ? "👑" : ""}${medal}</div>
+                <div class="mt-1.5 font-black text-white ${isGold ? "text-base" : "text-sm"} break-keep leading-tight">
+                  ${escapeHtml(win.name)}${isMe ? " 🎉" : ""}
+                </div>
+                <div class="mt-1 inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                  isMe ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-amber-300 border border-slate-700"
+                }">
+                  ${win.totalBalls}공 투입
+                </div>
+              </div>
+              <div class="w-full ${heightCls} ${blockCls} rounded-t-2xl border-t-2 border-white/60 flex flex-col items-center justify-center p-2 text-slate-950 relative overflow-hidden">
+                <div class="text-2xl font-black leading-none drop-shadow-sm">${rank}</div>
+                <div class="text-[10px] font-black tracking-widest mt-1 opacity-85">${label}</div>
+              </div>
+            </div>
+          `;
+        };
+
+        const detailItems = [
+          { rank: 1, medal: "🥇", prize: activePrizes[0], win: w1, delaySec: 1.15, borderCls: "border-amber-400/70" },
+          { rank: 2, medal: "🥈", prize: activePrizes[1], win: w2, delaySec: 0.65, borderCls: "border-slate-300/60" },
+          { rank: 3, medal: "🥉", prize: activePrizes[2], win: w3, delaySec: 0.15, borderCls: "border-orange-500/60" }
         ].filter(item => item.win);
 
         app.innerHTML = `
@@ -1553,22 +1628,56 @@
               <h2 class="text-2xl font-black mt-2">TOP 3 최종 시상대</h2>
             </div>
 
-            ${podiumOrder.map(item => {
-              const w = item.win;
-              const isMe = w.playerId === myId;
-              return `
-                <div class="p-5 rounded-2xl border-2 animate-pop ${isMe ? "gold-win border-white shadow-xl" : "bg-slate-900 border-amber-500/50"}">
-                  <div class="flex justify-between items-center gap-2">
-                    <span class="text-xs font-black px-2.5 py-1 rounded-full ${isMe ? "bg-slate-950 text-amber-300" : "bg-amber-500/20 text-amber-300"}">${item.rank}등 · ${escapeHtml(item.prize.name)}</span>
-                    <span class="text-xs font-bold shrink-0 ${isMe ? "text-slate-900" : "text-slate-400"}">투입 ${w.totalBalls}공</span>
+            <!-- 올림픽 3단 시상대 (왼쪽 2등 / 중앙 1등 / 오른쪽 3등 · 3->2->1 0.5초 간격 팝업) -->
+            <div class="bg-slate-900/90 border border-amber-500/30 rounded-3xl px-3 pt-5 pb-3 shadow-2xl">
+              <div class="grid grid-cols-3 gap-2 items-end min-h-[250px]">
+                ${buildPodiumColumn({
+                  rank: 2, medal: "🥈", label: "SILVER", win: w2,
+                  heightCls: "h-24", blockCls: "podium-silver", delaySec: 0.6, isGold: false
+                })}
+                ${buildPodiumColumn({
+                  rank: 1, medal: "🥇", label: "GOLD", win: w1,
+                  heightCls: "h-36", blockCls: "podium-gold", delaySec: 1.1, isGold: true
+                })}
+                ${buildPodiumColumn({
+                  rank: 3, medal: "🥉", label: "BRONZE", win: w3,
+                  heightCls: "h-16", blockCls: "podium-bronze", delaySec: 0.1, isGold: false
+                })}
+              </div>
+              <div class="h-2 w-full rounded-full bg-gradient-to-r from-slate-800 via-amber-500/40 to-slate-800 mt-1"></div>
+            </div>
+
+            <!-- 시상대 하단: 경품명 & 확률 배지 상세 카드 -->
+            <div class="space-y-2.5">
+              ${detailItems.map(item => {
+                const w = item.win;
+                const isMe = w.playerId === myId;
+                const animStyle = shouldAnimate ? `style="animation-delay: ${item.delaySec}s;"` : "";
+                const animCls = shouldAnimate ? "podium-rise" : "";
+                return `
+                  <div class="p-3.5 rounded-2xl border-2 ${animCls} ${
+                    isMe ? "gold-win border-white shadow-xl" : `bg-slate-900 ${item.borderCls}`
+                  }" ${animStyle}>
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-black ${isMe ? "text-slate-900" : "text-amber-300"}">
+                          ${item.medal} ${item.rank}등 · ${escapeHtml(item.prize.name)}
+                        </div>
+                        <div class="text-base font-black mt-0.5 ${isMe ? "text-slate-950" : "text-white"}">
+                          ${escapeHtml(w.name)} ${isMe ? "🎉" : ""}
+                          <span class="text-xs font-bold ml-1 ${isMe ? "text-slate-800" : "text-slate-400"}">(투입 ${w.totalBalls}공)</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mt-2 inline-block text-xs font-extrabold px-2.5 py-1 rounded-lg ${
+                      isMe ? "bg-slate-950/85 text-amber-300" : "bg-slate-950 text-cyan-300"
+                    }">
+                      ${escapeHtml(w.badge || "🎯 확률 적중")}
+                    </div>
                   </div>
-                  <div class="text-2xl font-black mt-2">${escapeHtml(w.name)} ${isMe ? "🎉" : ""}</div>
-                  <div class="mt-2 inline-block text-xs font-extrabold px-3 py-1 rounded-lg ${isMe ? "bg-slate-950/85 text-amber-300" : "bg-slate-950 text-cyan-300"}">
-                    ${escapeHtml(w.badge || "🎯 확률 적중")}
-                  </div>
-                </div>
-              `;
-            }).join("")}
+                `;
+              }).join("")}
+            </div>
           </div>
         `;
         return;
@@ -1577,13 +1686,14 @@
 
     // 1~7단계 (idx 0..6): 10등 -> 4등 역순 공개
     const curPrize = revealOrder[idx];
-    const winners = resultsData[curPrize.id] || [];
+    if (!curPrize) return;
+    const winners = toList(resultsData[curPrize.id]);
     const sortedHintBalls = winners.map(w => w.totalBalls).sort((a, b) => a - b);
 
     const finalThree = [
-      (resultsData["prize_01"] || [])[0],
-      (resultsData["prize_02"] || [])[0],
-      (resultsData["prize_03"] || [])[0]
+      toList(resultsData["prize_01"])[0],
+      toList(resultsData["prize_02"])[0],
+      toList(resultsData["prize_03"])[0]
     ].filter(Boolean);
 
     app.innerHTML = `
